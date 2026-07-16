@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { getActiveProvider, providerLabel } from '@/lib/whatsapp/providers'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard'
 import {
@@ -147,6 +148,16 @@ export async function POST(request: Request) {
             'WhatsApp not configured. Please set up your WhatsApp integration first.',
         },
         { status: 400 }
+      )
+    }
+
+    const provider = getActiveProvider(config as Record<string, unknown>)
+    if (provider !== 'meta') {
+      return NextResponse.json(
+        {
+          error: `Campanhas em massa e modelos oficiais exigem a API oficial da Meta. Provedor ativo: ${providerLabel(provider)}.`,
+        },
+        { status: 400 },
       )
     }
 

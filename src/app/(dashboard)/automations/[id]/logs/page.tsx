@@ -20,6 +20,8 @@ import type {
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { formatRelative } from "@/lib/automations/trigger-meta"
+import { useAuth } from "@/hooks/use-auth"
+import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon"
 
 export default function AutomationLogsPage({
   params,
@@ -28,6 +30,7 @@ export default function AutomationLogsPage({
 }) {
   const { id } = use(params)
   const router = useRouter()
+  const { isPlatformAdmin, profileLoading } = useAuth()
 
   const [automation, setAutomation] = useState<Automation | null>(null)
   const [logs, setLogs] = useState<AutomationLog[] | null>(null)
@@ -35,6 +38,7 @@ export default function AutomationLogsPage({
   const [openLogId, setOpenLogId] = useState<string | null>(null)
 
   useEffect(() => {
+    if (profileLoading || !isPlatformAdmin) return
     async function load() {
       try {
         const supabase = createClient()
@@ -60,7 +64,19 @@ export default function AutomationLogsPage({
       }
     }
     load()
-  }, [id])
+  }, [id, profileLoading, isPlatformAdmin])
+
+  if (profileLoading) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (!isPlatformAdmin) {
+    return <PreviewModuleComingSoon moduleKey="automations" />
+  }
 
   if (error) {
     return (

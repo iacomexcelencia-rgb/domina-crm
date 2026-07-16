@@ -2,6 +2,7 @@
 
 import { useMemo } from "react"
 import { useSearchParams } from "next/navigation"
+import { Loader2 } from "lucide-react"
 
 import {
   AutomationBuilder,
@@ -10,8 +11,11 @@ import {
 } from "@/components/automations/automation-builder"
 import { AUTOMATION_TEMPLATES, type TemplateSlug } from "@/lib/automations/templates"
 import type { AutomationStepType, AutomationTriggerType } from "@/types"
+import { useAuth } from "@/hooks/use-auth"
+import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon"
 
 export default function NewAutomationPage() {
+  const { isPlatformAdmin, profileLoading } = useAuth()
   const params = useSearchParams()
   const template = params.get("template") as TemplateSlug | null
 
@@ -45,6 +49,18 @@ export default function NewAutomationPage() {
       steps: [],
     }
   }, [template])
+
+  if (profileLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (!isPlatformAdmin) {
+    return <PreviewModuleComingSoon moduleKey="automations" />
+  }
 
   return <AutomationBuilder initial={initial} />
 }

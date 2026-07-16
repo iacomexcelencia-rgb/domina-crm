@@ -22,22 +22,22 @@ export default function Icon() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#7c3aed", // primary (Hostinger-aligned purple)
+          background: "#071126",
+          border: "1px solid #2f6bff",
           borderRadius: 6,
         }}
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#ffffff"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+        <div
+          style={{
+            color: "#ffffff",
+            fontFamily: "Inter, Arial, sans-serif",
+            fontSize: 19,
+            fontWeight: 800,
+            lineHeight: 1,
+          }}
         >
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
+          D
+        </div>
       </div>
     ),
     { ...size },

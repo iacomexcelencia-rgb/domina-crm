@@ -9,7 +9,7 @@
 // ============================================================
 
 import { requireApiKey } from '@/lib/auth/api-context';
-import { ok, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
+import { ok, fail, forbidden, toApiErrorResponse } from '@/lib/api/v1/respond';
 
 export async function GET(
   request: Request,
@@ -17,6 +17,22 @@ export async function GET(
 ) {
   try {
     const ctx = await requireApiKey(request, 'broadcasts:send');
+    if (!ctx.createdBy) {
+      throw forbidden(
+        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
+      );
+    }
+    const { data: platformAdmin } = await ctx.supabase
+      .from('platform_admins')
+      .select('user_id')
+      .eq('user_id', ctx.createdBy)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (!platformAdmin) {
+      throw forbidden(
+        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
+      );
+    }
     const { id } = await params;
 
     const { data, error } = await ctx.supabase

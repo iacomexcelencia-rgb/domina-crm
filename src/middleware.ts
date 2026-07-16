@@ -1,6 +1,26 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
+function hasBillingAccess(account: {
+  billing_status: string | null
+  trial_ends_at: string | null
+  subscription_ends_at: string | null
+}) {
+  const now = Date.now()
+  if (account.billing_status === 'lifetime') return true
+  if (account.billing_status === 'trialing') {
+    return account.trial_ends_at
+      ? new Date(account.trial_ends_at).getTime() > now
+      : false
+  }
+  if (account.billing_status === 'active') {
+    return account.subscription_ends_at
+      ? new Date(account.subscription_ends_at).getTime() > now
+      : true
+  }
+  return false
+}
+
 export async function middleware(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
 
@@ -13,7 +33,7 @@ export async function middleware(request: NextRequest) {
           return request.cookies.getAll()
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value))
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
           supabaseResponse = NextResponse.next({ request })
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
@@ -23,9 +43,18 @@ export async function middleware(request: NextRequest) {
     }
   )
 
-  const { data: { user } } = await supabase.auth.getUser()
+  // Verify the access token with JWT claims. With asymmetric signing keys
+  // this is validated locally through JWKS instead of contacting Auth on
+  // every navigation; Supabase safely falls back to the Auth server when
+  // the project still uses a symmetric signing secret.
+  const { data: claimsData } = await supabase.auth.getClaims()
+  const userId =
+    typeof claimsData?.claims?.sub === 'string'
+      ? claimsData.claims.sub
+      : null
+  const user = userId ? { id: userId } : null
 
-  // getUser() transparently refreshes an expired access token, which
+  // getClaims() transparently refreshes an expired access token, which
   // ROTATES the refresh token and writes the new cookies onto
   // `supabaseResponse` via setAll() above. Any response we return in
   // place of `supabaseResponse` (every redirect / JSON branch below)
@@ -70,19 +99,128 @@ export async function middleware(request: NextRequest) {
   }
 
   // Protected pages - redirect to login if not authenticated
-  const protectedPaths = ['/dashboard', '/inbox', '/contacts', '/pipelines', '/broadcasts', '/automations', '/settings']
+  const protectedPaths = [
+    '/dashboard',
+    '/inbox',
+    '/contacts',
+    '/radar',
+    '/pipelines',
+    '/broadcasts',
+    '/automations',
+    '/settings',
+    '/flows',
+    '/agents',
+    '/notifications',
+    '/billing',
+    '/admin',
+  ]
   if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return withRefreshedCookies(NextResponse.redirect(url))
   }
 
-  // API routes that need auth (not webhooks)
-  if (!user && request.nextUrl.pathname.startsWith('/api/whatsapp/') &&
-      !request.nextUrl.pathname.includes('/webhook')) {
+  const authedApiPrefixes = [
+    '/api/account',
+    '/api/ai',
+    '/api/automations',
+    '/api/flows',
+    '/api/platform',
+    '/api/radar',
+    '/api/whatsapp',
+  ]
+  const isPublicApi =
+    request.nextUrl.pathname.includes('/webhook') ||
+    request.nextUrl.pathname.includes('/cron') ||
+    request.nextUrl.pathname === '/api/whatsapp/mirror/events' ||
+    request.nextUrl.pathname.startsWith('/api/invitations/')
+  const isAuthedApi =
+    authedApiPrefixes.some(path => request.nextUrl.pathname.startsWith(path)) &&
+    !isPublicApi
+
+  if (!user && isAuthedApi) {
     return withRefreshedCookies(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     )
+  }
+
+  const previewLockedApiPrefixes = [
+    '/api/ai',
+    '/api/automations',
+    '/api/flows',
+    '/api/whatsapp/broadcast',
+  ]
+  const isPreviewLockedApi =
+    !!user &&
+    previewLockedApiPrefixes.some(path =>
+      request.nextUrl.pathname.startsWith(path)
+    ) &&
+    !isPublicApi
+
+  if (isPreviewLockedApi) {
+    const { data: platformAdmin } = await supabase
+      .from('platform_admins')
+      .select('user_id')
+      .eq('user_id', user.id)
+      .eq('is_active', true)
+      .maybeSingle()
+
+    if (!platformAdmin) {
+      return withRefreshedCookies(
+        NextResponse.json(
+          {
+            error:
+              'Este módulo está em breve e está liberado somente para administradores globais do DOMINA CRM.',
+            code: 'preview_module_locked',
+          },
+          { status: 403 },
+        ),
+      )
+    }
+  }
+
+  const needsBillingGate =
+    !!user &&
+    (
+      protectedPaths.some(path => request.nextUrl.pathname.startsWith(path)) ||
+      isAuthedApi
+    ) &&
+    !request.nextUrl.pathname.startsWith('/billing') &&
+    !request.nextUrl.pathname.startsWith('/admin') &&
+    !request.nextUrl.pathname.startsWith('/api/platform') &&
+    !request.nextUrl.pathname.startsWith('/api/account')
+
+  if (needsBillingGate) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select(`
+        account:accounts!profiles_account_id_fkey (
+          billing_status,
+          trial_ends_at,
+          subscription_ends_at
+        )
+      `)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    const account = Array.isArray(profile?.account)
+      ? profile.account[0]
+      : profile?.account
+
+    if (account && !hasBillingAccess(account)) {
+      if (request.nextUrl.pathname.startsWith('/api/')) {
+        return withRefreshedCookies(
+          NextResponse.json(
+            { error: 'Seu trial terminou. Ative uma assinatura para continuar.' },
+            { status: 402 },
+          ),
+        )
+      }
+      const url = request.nextUrl.clone()
+      url.pathname = '/billing'
+      url.search = ''
+      return withRefreshedCookies(NextResponse.redirect(url))
+    }
   }
 
   return supabaseResponse

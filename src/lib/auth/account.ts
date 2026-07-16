@@ -29,6 +29,12 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createClient } from "@/lib/supabase/server";
+import {
+  isAccountEntitled,
+  isBillingPeriod,
+  isBillingStatus,
+  type BillingAccount,
+} from "@/lib/billing/status";
 import { hasMinRole, isAccountRole, type AccountRole } from "./roles";
 
 // ------------------------------------------------------------
@@ -54,6 +60,14 @@ export class ForbiddenError extends Error {
   }
 }
 
+export class PaymentRequiredError extends Error {
+  readonly status = 402 as const;
+  constructor(message = "Account billing is not active") {
+    super(message);
+    this.name = "PaymentRequiredError";
+  }
+}
+
 /**
  * Convert one of the typed errors above (or anything else) into a
  * `NextResponse`. Routes can do:
@@ -67,7 +81,11 @@ export class ForbiddenError extends Error {
  * server internals out of the wire.
  */
 export function toErrorResponse(err: unknown): NextResponse {
-  if (err instanceof UnauthorizedError || err instanceof ForbiddenError) {
+  if (
+    err instanceof UnauthorizedError ||
+    err instanceof ForbiddenError ||
+    err instanceof PaymentRequiredError
+  ) {
     return NextResponse.json({ error: err.message }, { status: err.status });
   }
   console.error("[toErrorResponse] uncategorized error:", err);
@@ -88,7 +106,7 @@ export interface AccountContext {
   /** Caller's role within their account. */
   role: AccountRole;
   /** Lightweight account meta — id + name. */
-  account: { id: string; name: string };
+  account: { id: string; name: string } & BillingAccount;
 }
 
 /**
@@ -149,7 +167,9 @@ export async function getCurrentAccount(): Promise<AccountContext> {
   // RLS, so it stays robust against cache staleness and older schemas.
   const { data: account, error: accountErr } = await supabase
     .from("accounts")
-    .select("id, name")
+    .select(
+      "id, name, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at",
+    )
     .eq("id", data.account_id)
     .maybeSingle();
 
@@ -168,7 +188,22 @@ export async function getCurrentAccount(): Promise<AccountContext> {
     userId: user.id,
     accountId: data.account_id,
     role: data.account_role,
-    account: { id: account.id, name: account.name },
+    account: {
+      id: account.id,
+      name: account.name,
+      billing_status: isBillingStatus(account.billing_status)
+        ? account.billing_status
+        : "trialing",
+      trial_started_at: account.trial_started_at ?? null,
+      trial_ends_at: account.trial_ends_at ?? null,
+      billing_period: isBillingPeriod(account.billing_period)
+        ? account.billing_period
+        : null,
+      subscription_started_at: account.subscription_started_at ?? null,
+      subscription_ends_at: account.subscription_ends_at ?? null,
+      manual_billing_note: account.manual_billing_note ?? null,
+      billing_updated_at: account.billing_updated_at ?? null,
+    },
   };
 }
 
@@ -184,6 +219,18 @@ export async function requireRole(min: AccountRole): Promise<AccountContext> {
   if (!hasMinRole(ctx.role, min)) {
     throw new ForbiddenError(
       `This action requires the '${min}' role or higher`,
+    );
+  }
+  return ctx;
+}
+
+export async function requireActiveAccount(
+  min: AccountRole = "viewer",
+): Promise<AccountContext> {
+  const ctx = await requireRole(min);
+  if (!isAccountEntitled(ctx.account)) {
+    throw new PaymentRequiredError(
+      "Seu trial terminou. Ative uma assinatura para continuar usando o DOMINA CRM.",
     );
   }
   return ctx;

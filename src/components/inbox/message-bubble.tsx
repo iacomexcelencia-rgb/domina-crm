@@ -13,6 +13,7 @@ import {
   LayoutTemplate,
   ImageOff,
   CornerDownLeft,
+  Smartphone,
 } from "lucide-react";
 import { format } from "date-fns";
 import { ReplyQuote } from "./reply-quote";
@@ -250,6 +251,7 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const isAgent = message.sender_type === "agent" || message.sender_type === "bot";
   const time = format(new Date(message.created_at), "HH:mm");
+  const sentFromPhone = message.provider_direction === "phone_outbound";
 
   // Row alignment + width cap are owned by <MessageActions> so its hover
   // group matches the bubble's content area, not the full row.
@@ -278,10 +280,23 @@ export function MessageBubble({
         <MessageContent message={message} />
         <div
           className={cn(
-            "mt-1 flex items-center gap-1",
+            "mt-1 flex flex-wrap items-center gap-1",
             isAgent ? "justify-end" : "justify-start",
           )}
         >
+          {sentFromPhone && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px]",
+                isAgent
+                  ? "bg-primary-foreground/15 text-primary-foreground/75"
+                  : "bg-muted text-muted-foreground",
+              )}
+            >
+              <Smartphone className="h-2.5 w-2.5" />
+              Enviada pelo WhatsApp
+            </span>
+          )}
           <span
             className={cn(
               "text-[10px]",

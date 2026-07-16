@@ -5,6 +5,8 @@ import "./globals.css";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { ThemedToaster } from "@/components/themed-toaster";
 import {
+  BRAND_MIGRATION_KEY,
+  BRAND_MIGRATION_VERSION,
   DEFAULT_MODE,
   DEFAULT_THEME,
   MODE_STORAGE_KEY,
@@ -20,10 +22,11 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: {
-    default: "wacrm",
-    template: "%s — wacrm",
+    default: "DOMINA CRM",
+    template: "%s — DOMINA CRM",
   },
-  description: "Self-hostable CRM template for WhatsApp.",
+  description:
+    "CRM comercial para equipes que vendem, acompanham oportunidades e atendem pelo WhatsApp.",
   robots: {
     index: false,
     follow: false,
@@ -39,7 +42,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#020617",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#F6F8FC" },
+    { media: "(prefers-color-scheme: dark)", color: "#071126" },
+  ],
   colorScheme: "dark light",
 };
 
@@ -66,6 +72,13 @@ const THEME_BOOT_SCRIPT = `
     var MODE_KEY = ${JSON.stringify(MODE_STORAGE_KEY)};
     var MODE_DEFAULT = ${JSON.stringify(DEFAULT_MODE)};
     var MODES = ${JSON.stringify(MODES)};
+    var MIGRATION_KEY = ${JSON.stringify(BRAND_MIGRATION_KEY)};
+    var MIGRATION_VERSION = ${JSON.stringify(BRAND_MIGRATION_VERSION)};
+    if (localStorage.getItem(MIGRATION_KEY) !== MIGRATION_VERSION) {
+      localStorage.setItem(MODE_KEY, MODE_DEFAULT);
+      localStorage.setItem(THEME_KEY, THEME_DEFAULT);
+      localStorage.setItem(MIGRATION_KEY, MIGRATION_VERSION);
+    }
     var savedMode = localStorage.getItem(MODE_KEY);
     d.dataset.mode = MODES.indexOf(savedMode) !== -1 ? savedMode : MODE_DEFAULT;
   } catch (_e) {
@@ -82,7 +95,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="en"
+      lang="pt-BR"
       data-theme={DEFAULT_THEME}
       data-mode={DEFAULT_MODE}
       className={`${inter.variable} h-full antialiased`}

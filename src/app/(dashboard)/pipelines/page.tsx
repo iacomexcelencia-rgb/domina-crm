@@ -37,12 +37,33 @@ import { GatedButton } from "@/components/ui/gated-button";
 
 // Spec-defined seed — name and color per the product spec.
 const SPEC_DEFAULT_STAGES = [
-  { name: "New Lead", color: "#3b82f6", position: 0 }, // blue
-  { name: "Qualified", color: "#eab308", position: 1 }, // yellow
-  { name: "Proposal Sent", color: "#f97316", position: 2 }, // orange
-  { name: "Negotiation", color: "#8b5cf6", position: 3 }, // purple
-  { name: "Won", color: "#22c55e", position: 4 }, // green
+  { name: "Novo lead", color: "#3b82f6", position: 0 }, // blue
+  { name: "Qualificado", color: "#eab308", position: 1 }, // yellow
+  { name: "Proposta enviada", color: "#f97316", position: 2 }, // orange
+  { name: "Negociação", color: "#8b5cf6", position: 3 }, // purple
+  { name: "Ganho", color: "#22c55e", position: 4 }, // green
 ];
+
+const LEGACY_PIPELINE_NAME_PT: Record<string, string> = {
+  "Sales Pipeline": "Funil de vendas",
+};
+
+const LEGACY_STAGE_NAME_PT: Record<string, string> = {
+  "New Lead": "Novo lead",
+  Qualified: "Qualificado",
+  "Proposal Sent": "Proposta enviada",
+  Negotiation: "Negociação",
+  Won: "Ganho",
+  Lost: "Perdido",
+};
+
+function localizePipelineName<T extends { name: string }>(item: T): T {
+  return { ...item, name: LEGACY_PIPELINE_NAME_PT[item.name] ?? item.name };
+}
+
+function localizeStageName<T extends { name: string }>(item: T): T {
+  return { ...item, name: LEGACY_STAGE_NAME_PT[item.name] ?? item.name };
+}
 
 export default function PipelinesPage() {
   const supabase = createClient();
@@ -77,10 +98,10 @@ export default function PipelinesPage() {
       .select("*")
       .order("created_at");
     if (error) {
-      console.error("Failed to load pipelines:", error.message);
+      console.error("Falha ao carregar funis:", error.message);
       return [];
     }
-    return data ?? [];
+    return (data ?? []).map(localizePipelineName);
   }, [supabase]);
 
   const loadStages = useCallback(
@@ -90,7 +111,7 @@ export default function PipelinesPage() {
         .select("*")
         .eq("pipeline_id", pipelineId)
         .order("position");
-      return data ?? [];
+      return (data ?? []).map(localizeStageName);
     },
     [supabase],
   );
@@ -118,12 +139,12 @@ export default function PipelinesPage() {
 
     const { data: pipeline, error } = await supabase
       .from("pipelines")
-      .insert({ user_id: user.id, account_id: accountId, name: "Sales Pipeline" })
+      .insert({ user_id: user.id, account_id: accountId, name: "Funil de vendas" })
       .select()
       .single();
 
     if (error || !pipeline) {
-      console.error("Failed to seed pipeline:", error?.message);
+      console.error("Falha ao criar funil padrão:", error?.message);
       return null;
     }
 
@@ -223,7 +244,7 @@ export default function PipelinesPage() {
         .update({ stage_id: newStageId })
         .eq("id", dealId);
       if (error) {
-        toast.error("Failed to move deal");
+        toast.error("Não foi possível mover o negócio");
         refreshDeals();
       }
     },
@@ -260,7 +281,7 @@ export default function PipelinesPage() {
     }
     // pipelines.account_id is NOT NULL post-017 with no DB default.
     if (!accountId) {
-      toast.error("Your profile is not linked to an account.");
+      toast.error("Seu perfil não está vinculado a uma conta.");
       setCreating(false);
       return;
     }
@@ -272,7 +293,7 @@ export default function PipelinesPage() {
       .single();
 
     if (error || !pipeline) {
-      toast.error("Failed to create pipeline");
+      toast.error("Não foi possível criar o funil");
       setCreating(false);
       return;
     }
@@ -290,7 +311,7 @@ export default function PipelinesPage() {
     setSelectedPipelineId(pipeline.id);
     await refreshPipelines();
     setCreating(false);
-    toast.success("Pipeline created");
+    toast.success("Funil criado");
   }
 
   const selectedPipeline = pipelines.find((p) => p.id === selectedPipelineId);
@@ -323,7 +344,7 @@ export default function PipelinesPage() {
             >
               <GitBranch className="h-4 w-4 text-primary" />
               <span className="font-semibold">
-                {selectedPipeline?.name ?? "Select Pipeline"}
+                {selectedPipeline?.name ?? "Selecionar funil"}
               </span>
               <ChevronDown className="h-4 w-4 text-muted-foreground" />
             </DropdownMenuTrigger>
@@ -333,7 +354,7 @@ export default function PipelinesPage() {
             >
               {pipelines.length === 0 && (
                 <DropdownMenuItem disabled className="text-muted-foreground">
-                  No pipelines yet
+                  Nenhum funil ainda
                 </DropdownMenuItem>
               )}
               {pipelines.map((p) => (
@@ -357,7 +378,7 @@ export default function PipelinesPage() {
                   className="text-popover-foreground"
                 >
                   <Settings className="mr-2 h-3.5 w-3.5" />
-                  Manage Pipelines
+                  Gerenciar funis
                 </DropdownMenuItem>
               )}
             </DropdownMenuContent>
@@ -368,22 +389,22 @@ export default function PipelinesPage() {
           <GatedButton
             variant="outline"
             canAct={canEditSettings}
-            gateReason="create pipelines"
+            gateReason="criar funis"
             onClick={() => setNewPipelineOpen(true)}
             className="border-border bg-card text-foreground hover:bg-muted"
           >
             <Plus className="mr-1 h-4 w-4" />
-            Add Pipeline
+            Adicionar funil
           </GatedButton>
           <GatedButton
             canAct={canCreateDeals}
-            gateReason="create deals"
+            gateReason="criar negócios"
             disabled={!selectedPipelineId || stages.length === 0}
             onClick={() => handleAddDeal()}
             className="bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <Plus className="mr-1 h-4 w-4" />
-            Add Deal
+            Adicionar negócio
           </GatedButton>
         </div>
       </div>
@@ -393,19 +414,19 @@ export default function PipelinesPage() {
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border py-20">
           <GitBranch className="h-12 w-12 text-muted-foreground" />
           <h3 className="mt-4 text-lg font-medium text-foreground">
-            No pipelines yet
+            Nenhum funil ainda
           </h3>
           <p className="mt-2 text-sm text-muted-foreground">
-            Create a pipeline to start tracking deals
+            Crie um funil para começar a acompanhar negócios
           </p>
           <GatedButton
             canAct={canEditSettings}
-            gateReason="create pipelines"
+            gateReason="criar funis"
             onClick={() => setNewPipelineOpen(true)}
             className="mt-4 bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <Plus className="mr-1 h-4 w-4" />
-            Create Pipeline
+            Criar funil
           </GatedButton>
         </div>
       ) : (
@@ -425,21 +446,21 @@ export default function PipelinesPage() {
       <Dialog open={newPipelineOpen} onOpenChange={setNewPipelineOpen}>
         <DialogContent className="sm:max-w-sm bg-popover border-border">
           <DialogHeader>
-            <DialogTitle className="text-popover-foreground">New Pipeline</DialogTitle>
+            <DialogTitle className="text-popover-foreground">Novo funil</DialogTitle>
           </DialogHeader>
           <div className="py-2">
-            <Label className="text-muted-foreground">Pipeline Name</Label>
+            <Label className="text-muted-foreground">Nome do funil</Label>
             <Input
               value={newPipelineName}
               onChange={(e) => setNewPipelineName(e.target.value)}
-              placeholder="e.g., Enterprise Sales"
+              placeholder="Ex.: Vendas corporativas"
               className="mt-2 bg-muted border-border text-foreground"
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleCreatePipeline();
               }}
             />
             <p className="mt-2 text-xs text-muted-foreground">
-              Default stages (New Lead → Won) will be created automatically.
+              As etapas padrão (Novo lead → Ganho) serão criadas automaticamente.
             </p>
           </div>
           <DialogFooter className="bg-popover/50 border-border">
@@ -448,14 +469,14 @@ export default function PipelinesPage() {
               onClick={() => setNewPipelineOpen(false)}
               className="border-border text-muted-foreground hover:bg-muted"
             >
-              Cancel
+              Cancelar
             </Button>
             <Button
               onClick={handleCreatePipeline}
               disabled={creating || !newPipelineName.trim()}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              {creating ? "Creating..." : "Create Pipeline"}
+              {creating ? "Criando..." : "Criar funil"}
             </Button>
           </DialogFooter>
         </DialogContent>

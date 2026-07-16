@@ -1,6 +1,11 @@
 import { sendTextMessage, sendTemplateMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
+  getActiveProvider,
+  providerLabel,
+  sendQrProviderText,
+} from '@/lib/whatsapp/providers'
+import {
   sanitizePhoneForMeta,
   isValidE164,
   phoneVariants,
@@ -92,9 +97,30 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     throw new Error('WhatsApp not configured for this account')
   }
 
-  const accessToken = decrypt(config.access_token)
+  const provider = getActiveProvider(config as Record<string, unknown>)
+  if (provider !== 'meta' && input.kind === 'template') {
+    throw new Error(
+      `Modelos oficiais exigem a API oficial da Meta. Provedor ativo: ${providerLabel(provider)}.`,
+    )
+  }
+
+  const accessToken =
+    provider === 'meta' && config.access_token ? decrypt(config.access_token) : ''
+  if (provider === 'meta' && (!accessToken || !config.phone_number_id)) {
+    throw new Error('A API oficial da Meta nao esta configurada para esta conta.')
+  }
 
   const attempt = async (phone: string): Promise<string> => {
+    if (provider !== 'meta') {
+      if (input.kind !== 'text') {
+        throw new Error(`${providerLabel(provider)} aceita apenas texto em automacoes leves.`)
+      }
+      const r = await sendQrProviderText(config as Record<string, unknown>, {
+        to: phone,
+        text: input.text,
+      })
+      return r.messageId
+    }
     if (input.kind === 'template') {
       const r = await sendTemplateMessage({
         phoneNumberId: config.phone_number_id,

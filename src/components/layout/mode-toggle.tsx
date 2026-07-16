@@ -16,12 +16,13 @@ import { cn } from "@/lib/utils";
 export function ModeToggle({ className }: { className?: string }) {
   const { mode, toggleMode } = useTheme();
   const goingTo = mode === "dark" ? "light" : "dark";
+  const goingToLabel = goingTo === "dark" ? "modo escuro" : "modo claro";
   return (
     <button
       type="button"
       onClick={toggleMode}
-      aria-label={`Switch to ${goingTo} mode`}
-      title={`Switch to ${goingTo} mode`}
+      aria-label={`Alternar para ${goingToLabel}`}
+      title={`Alternar para ${goingToLabel}`}
       className={cn(
         "flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
         className,

@@ -28,6 +28,12 @@ import {
   type MediaKind,
 } from '@/lib/whatsapp/meta-api';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
+import {
+  getActiveProvider,
+  isProviderReadOnly,
+  providerLabel,
+  sendQrProviderText,
+} from '@/lib/whatsapp/providers';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
   sanitizePhoneForMeta,
@@ -234,22 +240,49 @@ export async function sendMessageToConversation(
     );
   }
 
-  const accessToken = decrypt(config.access_token);
+  const provider = getActiveProvider(config as Record<string, unknown>);
+  if (isProviderReadOnly(config as Record<string, unknown>)) {
+    throw new SendMessageError(
+      'provider_read_only',
+      'Esta conexao esta em modo espelhamento. O envio pelo CRM esta desativado.',
+      403
+    );
+  }
 
-  // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
-  if (isLegacyFormat(config.access_token)) {
-    void db
-      .from('whatsapp_config')
-      .update({ access_token: encrypt(accessToken) })
-      .eq('id', config.id)
-      .then(({ error }: { error: { message: string } | null }) => {
-        if (error) {
-          console.warn(
-            '[send-message] access_token GCM upgrade failed:',
-            error.message
-          );
-        }
-      });
+  let accessToken = '';
+
+  if (provider === 'meta') {
+    if (!config.access_token || !config.phone_number_id) {
+      throw new SendMessageError(
+        'whatsapp_not_configured',
+        'A API oficial da Meta nao esta configurada para esta conta.',
+        400
+      );
+    }
+
+    accessToken = decrypt(config.access_token);
+
+    // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
+    if (isLegacyFormat(config.access_token)) {
+      void db
+        .from('whatsapp_config')
+        .update({ access_token: encrypt(accessToken) })
+        .eq('id', config.id)
+        .then(({ error }: { error: { message: string } | null }) => {
+          if (error) {
+            console.warn(
+              '[send-message] access_token GCM upgrade failed:',
+              error.message
+            );
+          }
+        });
+    }
+  } else if (messageType !== 'text') {
+    throw new SendMessageError(
+      'provider_feature_unavailable',
+      `${providerLabel(provider)} envia respostas 1:1 em texto nesta versao. Modelos oficiais, campanhas e midias continuam na API oficial da Meta.`,
+      400
+    );
   }
 
   // Resolve the reply target to its Meta message_id. The parent must
@@ -302,6 +335,16 @@ export async function sendMessageToConversation(
   }
 
   const attempt = async (phone: string): Promise<string> => {
+    if (provider !== 'meta') {
+      const result = await sendQrProviderText(
+        config as Record<string, unknown>,
+        {
+          to: phone,
+          text: contentText!,
+        }
+      );
+      return result.messageId;
+    }
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
         phoneNumberId: config.phone_number_id,
@@ -369,9 +412,13 @@ export async function sendMessageToConversation(
     if (lastError) throw lastError;
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : 'Unknown Meta API error';
-    console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
+      err instanceof Error ? err.message : 'Unknown WhatsApp provider error';
+    console.error('[send-message] provider send failed:', message);
+    throw new SendMessageError(
+      'provider_error',
+      `${providerLabel(provider)}: ${message}`,
+      502
+    );
   }
 
   if (workingPhone !== sanitizedPhone) {
@@ -398,6 +445,8 @@ export async function sendMessageToConversation(
       message_id: waMessageId,
       status: 'sent',
       reply_to_message_id: replyToMessageId || null,
+      provider,
+      provider_direction: 'crm_outbound',
     })
     .select()
     .single();

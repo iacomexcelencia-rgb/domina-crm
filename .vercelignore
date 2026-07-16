@@ -1,0 +1,10 @@
+.env*
+.vercel
+.next
+node_modules
+coverage
+*.tsbuildinfo
+.codex-dev-server*.log
+.next-dev*.log
+.mirror-worker*.log
+.mirror-sessions/

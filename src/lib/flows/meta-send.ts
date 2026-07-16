@@ -9,6 +9,11 @@ import {
 } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
+  getActiveProvider,
+  providerLabel,
+  sendQrProviderText,
+} from '@/lib/whatsapp/providers'
+import {
   sanitizePhoneForMeta,
   isValidE164,
   phoneVariants,
@@ -86,9 +91,21 @@ export async function engineSendText(
     throw new Error('WhatsApp not configured for this account')
   }
 
-  const accessToken = decrypt(config.access_token)
+  const provider = getActiveProvider(config as Record<string, unknown>)
+  const accessToken =
+    provider === 'meta' && config.access_token ? decrypt(config.access_token) : ''
+  if (provider === 'meta' && (!accessToken || !config.phone_number_id)) {
+    throw new Error('A API oficial da Meta nao esta configurada para esta conta.')
+  }
 
   const attempt = async (phone: string): Promise<string> => {
+    if (provider !== 'meta') {
+      const r = await sendQrProviderText(config as Record<string, unknown>, {
+        to: phone,
+        text: args.text,
+      })
+      return r.messageId
+    }
     const r = await sendTextMessage({
       phoneNumberId: config.phone_number_id,
       accessToken,
@@ -195,6 +212,15 @@ export async function engineSendMedia(
     throw new Error('WhatsApp not configured for this account')
   }
 
+  const provider = getActiveProvider(config as Record<string, unknown>)
+  if (provider !== 'meta') {
+    throw new Error(
+      `Envio de midia em fluxos exige a API oficial da Meta. Provedor ativo: ${providerLabel(provider)}.`,
+    )
+  }
+  if (!config.access_token || !config.phone_number_id) {
+    throw new Error('A API oficial da Meta nao esta configurada para esta conta.')
+  }
   const accessToken = decrypt(config.access_token)
 
   const attempt = async (phone: string): Promise<string> => {
@@ -347,6 +373,15 @@ async function sendInteractiveViaMeta(
     throw new Error('WhatsApp not configured for this account')
   }
 
+  const provider = getActiveProvider(config as Record<string, unknown>)
+  if (provider !== 'meta') {
+    throw new Error(
+      `Mensagens interativas em fluxos exigem a API oficial da Meta. Provedor ativo: ${providerLabel(provider)}.`,
+    )
+  }
+  if (!config.access_token || !config.phone_number_id) {
+    throw new Error('A API oficial da Meta nao esta configurada para esta conta.')
+  }
   const accessToken = decrypt(config.access_token)
 
   const attempt = async (phone: string): Promise<string> => {

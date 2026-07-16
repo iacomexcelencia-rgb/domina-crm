@@ -61,6 +61,10 @@ const SECURITY_HEADERS = [
 ] as const;
 
 const nextConfig: NextConfig = {
+  // The development status badge is useful for framework debugging but
+  // distracting during product reviews. Errors and overlays remain visible.
+  devIndicators: false,
+
   /**
    * Cache-Control policy.
    *

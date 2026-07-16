@@ -12,13 +12,12 @@ import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { ContactSidebar } from "@/components/inbox/contact-sidebar";
-import { toast } from "sonner";
 import { WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Remembers the agent's show/hide choice for the desktop contact panel
 // across reloads and sessions (device-scoped, like the theme prefs).
-const CONTACT_PANEL_STORAGE_KEY = "wacrm:inbox:contact-panel-open";
+const CONTACT_PANEL_STORAGE_KEY = "domina-crm:inbox:contact-panel-open";
 
 export default function InboxPage() {
   const router = useRouter();
@@ -38,6 +37,7 @@ export default function InboxPage() {
   const [whatsappConnected, setWhatsappConnected] = useState<boolean | null>(
     null
   );
+  const [whatsappMirrorMode, setWhatsappMirrorMode] = useState(false);
   /**
    * Bumped whenever we want children (ConversationList, MessageThread)
    * to refetch from the DB — used as a safety net against missed
@@ -184,16 +184,20 @@ export default function InboxPage() {
       const accountId = profile?.account_id as string | undefined;
       if (!accountId) {
         setWhatsappConnected(false);
+        setWhatsappMirrorMode(false);
         return;
       }
 
       const { data } = await supabase
         .from("whatsapp_config")
-        .select("status")
+        .select("status, provider, provider_mode")
         .eq("account_id", accountId)
         .maybeSingle();
 
       setWhatsappConnected(data?.status === "connected");
+      setWhatsappMirrorMode(
+        data?.provider === "baileys" || data?.provider_mode === "mirror",
+      );
     };
 
     checkConnection();
@@ -203,6 +207,7 @@ export default function InboxPage() {
   const handleMessageEvent = useCallback(
     (event: { eventType: string; new: Message; old: Partial<Message> }) => {
       const newMsg = event.new;
+      const shouldIncrementUnread = newMsg.sender_type === "customer";
 
       if (event.eventType === "INSERT") {
         // Add to messages if it belongs to active conversation
@@ -237,7 +242,9 @@ export default function InboxPage() {
                     unread_count:
                       activeConversation?.id === newMsg.conversation_id
                         ? 0
-                        : c.unread_count + 1,
+                        : shouldIncrementUnread
+                          ? c.unread_count + 1
+                          : c.unread_count,
                   }
                 : c,
             ),
@@ -556,7 +563,16 @@ export default function InboxPage() {
         <div className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
           <WifiOff className="h-4 w-4 text-amber-400" />
           <p className="text-xs text-amber-400">
-            WhatsApp® is not connected. Go to Settings to connect your account.
+            WhatsApp® não está conectado. Acesse Configurações para conectar sua conta.
+          </p>
+        </div>
+      )}
+      {whatsappConnected && whatsappMirrorMode && (
+        <div className="flex shrink-0 items-center justify-center gap-2 border-b border-blue-500/20 bg-blue-500/10 px-4 py-2">
+          <WifiOff className="h-4 w-4 text-blue-400" />
+          <p className="text-xs text-blue-400">
+            Modo espelhamento ativo: envio pelo CRM desativado. Use o contato,
+            notas, tags e funil normalmente.
           </p>
         </div>
       )}
@@ -610,6 +626,7 @@ export default function InboxPage() {
             onRefresh={handleManualRefresh}
             contactPanelOpen={contactPanelOpen}
             onToggleContactPanel={handleToggleContactPanel}
+            mirrorReadOnly={whatsappMirrorMode}
           />
         </div>
 

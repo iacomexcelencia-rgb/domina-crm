@@ -35,7 +35,7 @@ import { requireApiKey } from '@/lib/auth/api-context';
 // still exceed 60s, so very large sends should be split across
 // requests. A durable queue/cron drain is the complete fix (follow-up).
 export const maxDuration = 60;
-import { ok, fail, toApiErrorResponse } from '@/lib/api/v1/respond';
+import { ok, fail, forbidden, toApiErrorResponse } from '@/lib/api/v1/respond';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
 import {
   createBroadcast,
@@ -46,6 +46,22 @@ import {
 export async function POST(request: Request) {
   try {
     const ctx = await requireApiKey(request, 'broadcasts:send');
+    if (!ctx.createdBy) {
+      throw forbidden(
+        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
+      );
+    }
+    const { data: platformAdmin } = await ctx.supabase
+      .from('platform_admins')
+      .select('user_id')
+      .eq('user_id', ctx.createdBy)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (!platformAdmin) {
+      throw forbidden(
+        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
+      );
+    }
 
     const body = (await request.json().catch(() => null)) as Record<
       string,

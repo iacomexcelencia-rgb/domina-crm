@@ -195,6 +195,11 @@ export type ContentType =
   /** Customer tapped a reply button or list row on a message we sent. */
   | 'interactive';
 export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+export type MessageProvider = 'meta' | 'evolution' | 'zapi' | 'baileys';
+export type MessageProviderDirection =
+  | 'customer_inbound'
+  | 'phone_outbound'
+  | 'crm_outbound';
 
 export interface Message {
   id: string;
@@ -209,6 +214,9 @@ export interface Message {
   status: MessageStatus;
   created_at: string;
   reply_to_message_id?: string;
+  provider?: MessageProvider | null;
+  provider_direction?: MessageProviderDirection | null;
+  provider_payload?: unknown;
   /**
    * Only set when `content_type === 'interactive'` — the stable id of
    * the button or list row the customer tapped. The Flows engine uses
@@ -233,11 +241,41 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
-  phone_number_id: string;
+  account_id?: string;
+  phone_number_id?: string | null;
   waba_id?: string;
-  access_token: string;
+  access_token?: string | null;
   verify_token?: string;
   status: 'connected' | 'disconnected';
+  provider?: MessageProvider;
+  provider_mode?: 'full' | 'mirror';
+  provider_status?:
+    | 'not_configured'
+    | 'disconnected'
+    | 'connecting'
+    | 'qr_pending'
+    | 'connected'
+    | 'error';
+  provider_base_url?: string | null;
+  provider_instance_id?: string | null;
+  provider_instance_name?: string | null;
+  provider_api_key?: string | null;
+  provider_instance_token?: string | null;
+  provider_client_token?: string | null;
+  provider_phone?: string | null;
+  provider_webhook_token?: string | null;
+  provider_webhook_url?: string | null;
+  provider_qr_code?: string | null;
+  provider_qr_updated_at?: string | null;
+  provider_last_error?: string | null;
+  provider_capabilities?: {
+    official_templates?: boolean;
+    broadcasts?: boolean;
+    qr_connection?: boolean;
+    mirror_only?: boolean;
+    can_send?: boolean;
+  };
+  provider_updated_at?: string | null;
   connected_at?: string;
   /**
    * Set when POST /{phone_number_id}/register last succeeded. NULL

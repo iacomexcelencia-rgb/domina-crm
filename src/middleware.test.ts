@@ -27,11 +27,36 @@ vi.mock("@supabase/ssr", () => ({
       // Mirrors real auth-js: an expired access token is transparently
       // refreshed inside getUser(), which rotates the refresh token and
       // pushes the new cookies through setAll() before resolving.
-      getUser: async () => {
+      getClaims: async () => {
         if (refreshedCookies.length) opts.cookies.setAll(refreshedCookies);
-        return { data: { user: mockUser } };
+        return {
+          data: {
+            claims: mockUser ? { sub: mockUser.id } : null,
+          },
+        };
       },
     },
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => {
+            if (table === "profiles") {
+              return {
+                data: {
+                  account: {
+                    billing_status: "trialing",
+                    trial_ends_at: "2099-01-01T00:00:00.000Z",
+                    subscription_ends_at: null,
+                  },
+                },
+                error: null,
+              };
+            }
+            return { data: null, error: null };
+          },
+        }),
+      }),
+    }),
   }),
 }));
 

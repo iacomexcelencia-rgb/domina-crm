@@ -7,6 +7,7 @@ import {
   verifyPhoneNumber,
 } from '@/lib/whatsapp/meta-api'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
+import { getActiveProvider, providerCapabilities, providerLabel } from '@/lib/whatsapp/providers'
 
 /**
  * Resolve the caller's account_id from their profile. Inlined here
@@ -87,7 +88,7 @@ export async function GET() {
 
     const { data: config, error: configError } = await supabase
       .from('whatsapp_config')
-      .select('phone_number_id, access_token, status')
+      .select('phone_number_id, access_token, status, provider, provider_status, provider_mode')
       .eq('account_id', accountId)
       .maybeSingle()
 
@@ -107,6 +108,30 @@ export async function GET() {
           message: 'No WhatsApp configuration saved yet. Fill in the form and click Save Configuration.',
         },
         { status: 200 }
+      )
+    }
+
+    const provider = getActiveProvider(config as Record<string, unknown>)
+    if (provider !== 'meta') {
+      return NextResponse.json(
+        {
+          connected: config.provider_status === 'connected',
+          reason: 'non_meta_provider',
+          provider,
+          message: `${providerLabel(provider)} esta ativo nesta conta. Use a aba do provedor por QR para testar a conexao.`,
+        },
+        { status: 200 },
+      )
+    }
+
+    if (!config.access_token || !config.phone_number_id) {
+      return NextResponse.json(
+        {
+          connected: false,
+          reason: 'meta_missing_credentials',
+          message: 'A API oficial da Meta ainda nao possui token e ID do numero salvos.',
+        },
+        { status: 200 },
       )
     }
 
@@ -229,7 +254,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            'This WhatsApp phone number is already linked to another account on this instance. Each phone number can only be connected to one wacrm user.',
+            'Este numero de WhatsApp ja esta vinculado a outra conta nesta instancia. Cada numero pode ser conectado a apenas um usuario do DOMINA CRM.',
         },
         { status: 409 }
       )
@@ -354,6 +379,21 @@ export async function POST(request: Request) {
     // store the credentials and the error so the UI can guide the
     // user through a retry.
     const baseRow = {
+      provider: 'meta',
+      provider_mode: 'full',
+      provider_status: registrationError ? 'disconnected' : 'connected',
+      provider_base_url: null,
+      provider_instance_id: null,
+      provider_instance_name: null,
+      provider_api_key: null,
+      provider_instance_token: null,
+      provider_client_token: null,
+      provider_phone: null,
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_last_error: null,
+      provider_capabilities: providerCapabilities('meta', 'full'),
+      provider_updated_at: new Date().toISOString(),
       phone_number_id,
       waba_id: waba_id || null,
       access_token: encryptedAccessToken,

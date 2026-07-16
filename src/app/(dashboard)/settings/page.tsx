@@ -14,6 +14,7 @@ import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { FieldsAndTagsPanel } from '@/components/settings/fields-and-tags-panel';
 import { DealsSettings } from '@/components/settings/deals-settings';
+import { BillingStatusPanel } from '@/components/billing/billing-status-panel';
 import { MembersTab } from '@/components/settings/members-tab';
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings';
 import {
@@ -44,7 +45,7 @@ export default function SettingsPage() {
   // already in context.
   const hints: Partial<Record<SettingsSection, ReactNode>> = useMemo(
     () => ({
-      appearance: mode.charAt(0).toUpperCase() + mode.slice(1),
+      appearance: mode === 'light' ? 'Claro' : mode === 'dark' ? 'Escuro' : 'Sistema',
       deals: defaultCurrency,
     }),
     [mode, defaultCurrency],
@@ -59,6 +60,7 @@ export default function SettingsPage() {
     templates: <TemplateManager />,
     fields: <FieldsAndTagsPanel />,
     deals: <DealsSettings />,
+    billing: <BillingStatusPanel />,
     members: <MembersTab />,
     api: <ApiKeysSettings />,
   };
@@ -67,11 +69,11 @@ export default function SettingsPage() {
     <div>
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-foreground">
-          Settings
+          Configurações
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Everything in one place — your account and your workspace. Pick a
-          section to manage it.
+          Tudo em um só lugar: sua conta, sua equipe e o espaço de trabalho.
+          Escolha uma seção para gerenciar.
         </p>
       </div>
 

@@ -12,6 +12,11 @@ import {
 } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
+import {
+  isBillingPeriod,
+  isBillingStatus,
+  type BillingAccount,
+} from "@/lib/billing/status";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
 import {
   canEditSettings as canEditSettingsFor,
@@ -37,7 +42,7 @@ interface Profile {
   account_role: AccountRole | null;
 }
 
-interface AccountSummary {
+interface AccountSummary extends BillingAccount {
   id: string;
   name: string;
   /** Default deal currency (ISO-4217). NOT NULL DEFAULT 'USD' in the
@@ -102,6 +107,8 @@ interface AuthContextValue {
   canEditSettings: boolean;
   /** True if the caller can send messages and edit operational data (agent+). */
   canSendMessages: boolean;
+  /** True if the caller is a global DOMINA CRM platform admin. */
+  isPlatformAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -115,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   // Tracked separately from `loading`. The session settles fast (one
   // local cookie read); the profile fetch crosses the network and
@@ -166,12 +174,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // (with account_id / account_role) still resolves even if the
         // account name lookup itself can't.
         let accountRow: AccountSummary | null = null;
+        let platformAdmin = false;
         if (data.account_id) {
           const { data: account, error: accountErr } = await supabase
             .from("accounts")
             // default_currency added in migration 021; narrowed to the
             // USD fallback below for older schemas where it reads null.
-            .select("id, name, default_currency")
+            .select(
+              "id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at",
+            )
             .eq("id", data.account_id)
             .maybeSingle();
           if (accountErr) {
@@ -186,9 +197,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               id: account.id,
               name: account.name,
               default_currency: account.default_currency ?? DEFAULT_CURRENCY,
+              billing_status: isBillingStatus(account.billing_status)
+                ? account.billing_status
+                : "trialing",
+              trial_started_at: account.trial_started_at ?? null,
+              trial_ends_at: account.trial_ends_at ?? null,
+              billing_period: isBillingPeriod(account.billing_period)
+                ? account.billing_period
+                : null,
+              subscription_started_at: account.subscription_started_at ?? null,
+              subscription_ends_at: account.subscription_ends_at ?? null,
+              manual_billing_note: account.manual_billing_note ?? null,
+              billing_updated_at: account.billing_updated_at ?? null,
             };
           }
         }
+
+        const { data: platformRow, error: platformErr } = await supabase
+          .from("platform_admins")
+          .select("user_id")
+          .eq("user_id", userId)
+          .eq("is_active", true)
+          .maybeSingle();
+        if (platformErr && platformErr.code !== "PGRST116") {
+          console.error("[AuthProvider] fetchPlatformAdmin error:", {
+            message: platformErr.message,
+            details: platformErr.details,
+            hint: platformErr.hint,
+            code: platformErr.code,
+          });
+        }
+        platformAdmin = !!platformRow;
 
         // Narrow the DB enum into our AccountRole union. The DB
         // constraint should make this unconditional, but a future
@@ -214,8 +253,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           account_role: accountRole,
         });
         setAccount(accountRow);
+        setIsPlatformAdmin(platformAdmin);
       } else {
         lastFetchedUserIdRef.current = null;
+        setIsPlatformAdmin(false);
       }
     } catch (err) {
       console.error("[AuthProvider] fetchProfile threw:", err);
@@ -287,6 +328,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         lastFetchedUserIdRef.current = null;
         setProfile(null);
         setAccount(null);
+        setIsPlatformAdmin(false);
         setProfileLoading(false);
       }
 
@@ -306,6 +348,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     setProfile(null);
     setAccount(null);
+    setIsPlatformAdmin(false);
     window.location.href = "/login";
   }, []);
 
@@ -344,6 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshProfile,
         account,
         defaultCurrency: account?.default_currency ?? DEFAULT_CURRENCY,
+        isPlatformAdmin,
         ...derived,
       }}
     >
@@ -373,6 +417,7 @@ export function useAuth(): AuthContextValue {
       },
       refreshProfile: async () => {},
       account: null,
+      isPlatformAdmin: false,
       defaultCurrency: DEFAULT_CURRENCY,
       accountId: null,
       accountRole: null,

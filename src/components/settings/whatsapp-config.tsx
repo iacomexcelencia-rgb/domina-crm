@@ -1,856 +1,1068 @@
-'use client';
+'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { toast } from 'sonner';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import {
-  Eye,
-  EyeOff,
-  Copy,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  ExternalLink,
-  Zap,
   AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  PlugZap,
+  QrCode,
+  RefreshCw,
   RotateCcw,
-} from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
-import { useAuth } from '@/hooks/use-auth';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { SettingsPanelHead } from './settings-panel-head';
+  ShieldCheck,
+  Smartphone,
+  XCircle,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
 import {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-  AccordionContent,
-} from '@/components/ui/accordion';
-import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { SettingsPanelHead } from './settings-panel-head'
 
-const MASKED_TOKEN = '••••••••••••••••';
+type Provider = 'meta' | 'evolution' | 'zapi' | 'baileys'
+type QrProvider = Exclude<Provider, 'meta'>
+type ExternalQrProvider = Exclude<QrProvider, 'baileys'>
 
-type ConnectionStatus = 'connected' | 'disconnected' | 'unknown';
-type ResetReason = 'token_corrupted' | 'meta_api_error' | null;
+type ProviderStatus =
+  | 'not_configured'
+  | 'disconnected'
+  | 'connecting'
+  | 'qr_pending'
+  | 'connected'
+  | 'error'
+
+interface ProviderConfigResponse {
+  configured: boolean
+  provider: Provider
+  provider_mode?: 'full' | 'mirror'
+  provider_status: ProviderStatus | 'connected' | 'disconnected'
+  status?: 'connected' | 'disconnected'
+  phone_number_id?: string | null
+  waba_id?: string | null
+  registered_at?: string | null
+  last_registration_error?: string | null
+  provider_base_url?: string | null
+  provider_instance_id?: string | null
+  provider_instance_name?: string | null
+  provider_phone?: string | null
+  provider_webhook_url?: string | null
+  provider_qr_code?: string | null
+  provider_qr_updated_at?: string | null
+  provider_last_error?: string | null
+  has_provider_api_key?: boolean
+  has_provider_instance_token?: boolean
+  has_provider_client_token?: boolean
+}
+
+const MASKED_TOKEN = '••••••••••••••••'
+
+const providerCopy: Record<
+  Provider,
+  { label: string; description: string; badge: string }
+> = {
+  meta: {
+    label: 'API oficial Meta',
+    description: 'Caminho recomendado para operação formal, templates e campanhas.',
+    badge: 'Principal',
+  },
+  evolution: {
+    label: 'Evolution API',
+    description: 'Conexão rápida por QR Code para atendimento 1:1 e automações leves.',
+    badge: 'QR Code',
+  },
+  zapi: {
+    label: 'Z-API',
+    description: 'Conexão rápida por QR Code usando uma instância externa da Z-API.',
+    badge: 'QR Code',
+  },
+  baileys: {
+    label: 'DOMINA Mirror',
+    description: 'Espelhamento sem API externa: leia o QR Code e acompanhe o WhatsApp em tempo real.',
+    badge: 'Somente leitura',
+  },
+}
+
+function statusLabel(status: ProviderConfigResponse['provider_status']) {
+  if (status === 'connected') return 'Conectado'
+  if (status === 'qr_pending') return 'Aguardando leitura'
+  if (status === 'connecting') return 'Conectando'
+  if (status === 'error') return 'Erro'
+  if (status === 'not_configured') return 'Não configurado'
+  return 'Desconectado'
+}
+
+function statusTone(status: ProviderConfigResponse['provider_status']) {
+  if (status === 'connected') return 'border-emerald-300 bg-emerald-50 text-emerald-700'
+  if (status === 'qr_pending' || status === 'connecting') {
+    return 'border-amber-300 bg-amber-50 text-amber-700'
+  }
+  if (status === 'error') return 'border-red-300 bg-red-50 text-red-700'
+  return 'border-border bg-muted text-muted-foreground'
+}
 
 export function WhatsAppConfig() {
-  const supabase = createClient();
-  // After multi-user, whatsapp_config is one-row-per-account, not
-  // one-row-per-user. We pull `accountId` straight off the auth
-  // context and key every read off it — so a teammate who just
-  // joined an account sees the inviter's saved config without
-  // having to re-enter anything.
-  const { user, accountId, loading: authLoading, profileLoading } = useAuth();
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<Provider>('meta')
+  const [config, setConfig] = useState<ProviderConfigResponse | null>(null)
 
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [showToken, setShowToken] = useState(false);
-  const [config, setConfig] = useState<WhatsAppConfigType | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown');
-  const [resetReason, setResetReason] = useState<ResetReason>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-  // Guards against re-hydrating the form when the load effect below
-  // re-runs for reasons unrelated to actually switching accounts —
-  // e.g. Supabase's onAuthStateChange fires a token refresh (new
-  // `user` object, profileLoading flips true/false) when the browser
-  // tab regains focus. Without this, that churn calls fetchConfig()
-  // again and overwrites whatever the user typed but hadn't saved yet.
-  const loadedAccountIdRef = useRef<string | null>(null);
+  const [metaForm, setMetaForm] = useState({
+    phoneNumberId: '',
+    wabaId: '',
+    accessToken: '',
+    verifyToken: '',
+    pin: '',
+    tokenEdited: false,
+  })
 
-  const [phoneNumberId, setPhoneNumberId] = useState('');
-  const [wabaId, setWabaId] = useState('');
-  const [accessToken, setAccessToken] = useState('');
-  const [verifyToken, setVerifyToken] = useState('');
-  const [pin, setPin] = useState('');
-  const [tokenEdited, setTokenEdited] = useState(false);
+  const [evolutionForm, setEvolutionForm] = useState({
+    baseUrl: 'https://api.evoai.app',
+    instanceName: '',
+    apiKey: '',
+    instanceToken: '',
+    phone: '',
+  })
 
-  // True once /register has succeeded on Meta's side (timestamp set
-  // in the row). When false, the saved config is metadata-only and
-  // Meta will silently drop every inbound event — that's the
-  // multi-number bug that prompted this work.
-  const isRegistered = Boolean(config?.registered_at);
-  const lastRegistrationError = config?.last_registration_error ?? null;
+  const [zapiForm, setZapiForm] = useState({
+    baseUrl: 'https://api.z-api.io',
+    instanceId: '',
+    instanceToken: '',
+    clientToken: '',
+    phone: '',
+  })
 
-  const [verifyingRegistration, setVerifyingRegistration] = useState(false);
-  type RegistrationProbe = {
-    live: boolean;
-    checks: Record<string, boolean | null>;
-    errors?: string[];
-    last_registration_error?: string | null;
-    registered_at?: string | null;
-    subscribed_apps_at?: string | null;
-  };
-  const [registrationProbe, setRegistrationProbe] =
-    useState<RegistrationProbe | null>(null);
+  const webhookUrl = useMemo(() => {
+    if (typeof window === 'undefined') return ''
+    return `${window.location.origin}/api/whatsapp/webhook`
+  }, [])
 
-  const webhookUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}/api/whatsapp/webhook`
-      : '';
-
-  const fetchConfig = useCallback(async (acctId: string) => {
-    setLoading(true);
+  const loadConfig = useCallback(async () => {
+    setLoading(true)
     try {
-      // Load form values from Supabase (shows what's in DB).
-      // Switched from `user_id` (which would only match the row's
-      // original author) to `account_id` so every member of the
-      // account sees the same saved configuration. UNIQUE(account_id)
-      // on the table guarantees the .maybeSingle() return type
-      // remains accurate.
-      const { data, error } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', acctId)
-        .maybeSingle();
+      const res = await fetch('/api/whatsapp/providers', { method: 'GET' })
+      const data = (await res.json()) as ProviderConfigResponse
+      if (!res.ok) throw new Error((data as { error?: string }).error)
 
-      if (error) {
-        console.error('Failed to load config row:', error);
+      setConfig(data)
+      setActiveTab(data.provider || 'meta')
+      setMetaForm((prev) => ({
+        ...prev,
+        phoneNumberId: data.phone_number_id || '',
+        wabaId: data.waba_id || '',
+        accessToken: data.phone_number_id ? MASKED_TOKEN : '',
+        verifyToken: '',
+        pin: '',
+        tokenEdited: false,
+      }))
+
+      if (data.provider === 'evolution') {
+        setEvolutionForm((prev) => ({
+          ...prev,
+          baseUrl: data.provider_base_url || prev.baseUrl,
+          instanceName: data.provider_instance_name || '',
+          apiKey: data.has_provider_api_key ? MASKED_TOKEN : '',
+          instanceToken: data.has_provider_instance_token ? MASKED_TOKEN : '',
+          phone: data.provider_phone || '',
+        }))
       }
 
-      if (data) {
-        setConfig(data);
-        setPhoneNumberId(data.phone_number_id || '');
-        setWabaId(data.waba_id || '');
-        setAccessToken(MASKED_TOKEN);
-        setVerifyToken('');
-        setPin('');
-        setTokenEdited(false);
-      } else {
-        setConfig(null);
-        setPhoneNumberId('');
-        setWabaId('');
-        setAccessToken('');
-        setVerifyToken('');
-        setPin('');
-        setTokenEdited(false);
+      if (data.provider === 'zapi') {
+        setZapiForm((prev) => ({
+          ...prev,
+          baseUrl: data.provider_base_url || prev.baseUrl,
+          instanceId: data.provider_instance_id || '',
+          instanceToken: data.has_provider_instance_token ? MASKED_TOKEN : '',
+          clientToken: data.has_provider_client_token ? MASKED_TOKEN : '',
+          phone: data.provider_phone || '',
+        }))
       }
-      // Clear any stale probe result when reloading the row.
-      setRegistrationProbe(null);
-
-      // Then verify health via the API (decrypts token + pings Meta)
-      if (data) {
-        try {
-          const res = await fetch('/api/whatsapp/config', { method: 'GET' });
-          const payload = await res.json();
-
-          if (payload.connected) {
-            setConnectionStatus('connected');
-            setResetReason(null);
-            setStatusMessage('');
-          } else {
-            setConnectionStatus('disconnected');
-            setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
-            setStatusMessage(payload.message || '');
-          }
-        } catch (err) {
-          console.error('Health check failed:', err);
-          setConnectionStatus('disconnected');
-        }
-      } else {
-        setConnectionStatus('disconnected');
-        setResetReason(null);
-        setStatusMessage('');
-      }
-    } catch (err) {
-      console.error('fetchConfig error:', err);
-      toast.error('Failed to load WhatsApp configuration');
+    } catch (error) {
+      console.error('[whatsapp-config] load failed:', error)
+      toast.error('Não foi possível carregar a configuração do WhatsApp.')
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
-  }, [supabase]);
+  }, [])
 
   useEffect(() => {
-    // Need both the auth session (`!authLoading`) AND the profile
-    // (`!profileLoading`, which carries `accountId`). Without the
-    // second guard, the effect would fire with `accountId === null`
-    // for the first render window and bail without ever retrying
-    // once the profile arrives.
-    if (authLoading || profileLoading) return;
-    if (!user || !accountId) {
-      loadedAccountIdRef.current = null;
-      setLoading(false);
-      return;
-    }
-    if (loadedAccountIdRef.current === accountId) return;
-    loadedAccountIdRef.current = accountId;
-    fetchConfig(accountId);
-  }, [authLoading, profileLoading, user?.id, accountId, fetchConfig]);
+    loadConfig()
+  }, [loadConfig])
 
-  async function handleSave() {
-    if (!phoneNumberId.trim()) {
-      toast.error('Phone Number ID is required');
-      return;
+  async function saveMeta() {
+    if (!metaForm.phoneNumberId.trim()) {
+      toast.error('Informe o ID do número de telefone.')
+      return false
     }
-    if (!config && (!accessToken.trim() || !tokenEdited)) {
-      toast.error('Access Token is required for initial setup');
-      return;
+    if (
+      (!config || config.provider !== 'meta') &&
+      (!metaForm.accessToken.trim() || !metaForm.tokenEdited)
+    ) {
+      toast.error('Informe o token permanente da Meta.')
+      return false
+    }
+    if (
+      config?.provider === 'meta' &&
+      !metaForm.tokenEdited &&
+      metaForm.accessToken === MASKED_TOKEN
+    ) {
+      toast.error('Informe novamente o token permanente para salvar alterações.')
+      return false
     }
 
+    setBusy('meta-save')
     try {
-      setSaving(true);
-
-      // Always POST through the API — it verifies with Meta and encrypts
-      // the access_token server-side with ENCRYPTION_KEY. Skipping this
-      // and writing direct to Supabase stores the token in plaintext,
-      // which then fails decryption on every subsequent health check.
-      const payload: Record<string, unknown> = {
-        phone_number_id: phoneNumberId.trim(),
-        waba_id: wabaId.trim() || null,
-        verify_token: verifyToken.trim() || null,
-        // Optional — only sent when the user filled it in. The server
-        // requires it on first save or when changing numbers; for a
-        // simple token rotation, leaving it blank skips re-register.
-        pin: pin.trim() || null,
-      };
-
-      if (tokenEdited && accessToken !== MASKED_TOKEN && accessToken.trim()) {
-        payload.access_token = accessToken.trim();
-      } else if (config) {
-        // Existing config — reuse stored encrypted token by decrypting on the
-        // server. But our POST handler requires an access_token to verify
-        // with Meta. If the user didn't change the token, we need to signal
-        // that. Simplest: require token re-entry if they're updating.
-        toast.error('Please re-enter the Access Token to save changes');
-        setSaving(false);
-        return;
-      }
-
       const res = await fetch('/api/whatsapp/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
+        body: JSON.stringify({
+          phone_number_id: metaForm.phoneNumberId.trim(),
+          waba_id: metaForm.wabaId.trim() || null,
+          access_token: metaForm.accessToken.trim(),
+          verify_token: metaForm.verifyToken.trim() || null,
+          pin: metaForm.pin.trim() || null,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Falha ao salvar Meta.')
 
-      const data = await res.json();
-
-      if (!res.ok) {
-        toast.error(data.error || 'Failed to save configuration');
-        setSaving(false);
-        return;
-      }
-
-      // The route now returns a structured outcome:
-      //   * registered=true   → number is live, events will flow
-      //   * registered=false  → credentials saved but /register
-      //                         failed; UI shows the specific error
-      //                         and a retry path. registration_error
-      //                         is human-readable from Meta.
-      if (data.registered === false && data.registration_error) {
-        toast.error(
-          `Saved, but Meta couldn't register the number: ${data.registration_error}`,
-          { duration: 12000 },
-        );
-      } else if (data.registration_skipped) {
-        // Credentials saved + verified, but /register was skipped
-        // because no PIN was supplied (e.g. a Meta test number).
-        // Don't claim the number is "Live" — point at the
-        // Registration status banner instead.
-        toast.success(
-          'Credentials saved and verified. Inbound registration was skipped (no PIN) — see Registration status below.',
-          { duration: 10000 },
-        );
-        setPin('');
+      if (data.registration_error) {
+        toast.error(`Credenciais salvas, mas o registro falhou: ${data.registration_error}`)
       } else {
-        toast.success(
-          data.phone_info?.verified_name
-            ? `Live — ${data.phone_info.verified_name} can now receive events.`
-            : 'WhatsApp connected. Events will start flowing within a minute.',
-        );
-        // Clear the PIN so subsequent saves don't accidentally
-        // re-register (which would void the active subscription if
-        // the PIN became stale).
-        setPin('');
+        toast.success('API oficial da Meta salva com sucesso.')
       }
-
-      if (accountId) await fetchConfig(accountId);
-    } catch (err) {
-      console.error('Save error:', err);
-      toast.error('Failed to save configuration');
+      await loadConfig()
+      return true
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao salvar Meta.')
+      return false
     } finally {
-      setSaving(false);
+      setBusy(null)
     }
   }
 
-  async function handleTestConnection() {
+  async function testMeta() {
+    setBusy('meta-test')
     try {
-      setTesting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'GET' });
-      const payload = await res.json();
-
-      if (payload.connected) {
-        setConnectionStatus('connected');
-        setResetReason(null);
-        setStatusMessage('');
-        toast.success(
-          payload.phone_info?.verified_name
-            ? `Connected to ${payload.phone_info.verified_name}`
-            : 'API connection successful'
-        );
+      const res = await fetch('/api/whatsapp/config')
+      const data = await res.json()
+      if (data.connected) {
+        toast.success('Conexão com a Meta validada.')
       } else {
-        setConnectionStatus('disconnected');
-        setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
-        setStatusMessage(payload.message || '');
-        toast.error(payload.message || 'API connection failed');
+        toast.error(data.message || 'A Meta não aceitou estas credenciais.')
       }
-    } catch (err) {
-      console.error('Test connection error:', err);
-      setConnectionStatus('disconnected');
-      toast.error('Connection test failed. Check network and try again.');
+      await loadConfig()
+    } catch {
+      toast.error('Não foi possível testar a conexão com a Meta.')
     } finally {
-      setTesting(false);
+      setBusy(null)
     }
   }
 
-  async function handleVerifyRegistration() {
-    setVerifyingRegistration(true);
-    setRegistrationProbe(null);
+  async function resetMeta() {
+    if (!confirm('Apagar a configuração atual do WhatsApp desta conta?')) return
+    setBusy('meta-reset')
     try {
-      const res = await fetch('/api/whatsapp/config/verify-registration', {
-        method: 'GET',
-      });
-      const data = (await res.json()) as RegistrationProbe;
-      setRegistrationProbe(data);
-      if (data.live) {
-        toast.success('Number is fully wired — Meta is delivering events.');
-      } else {
-        toast.error(
-          'Number is not fully registered. See the checks below for which step failed.',
-          { duration: 8000 },
-        );
-      }
-      if (accountId) await fetchConfig(accountId);
-    } catch (err) {
-      console.error('verify-registration failed:', err);
-      toast.error('Could not reach the verification endpoint.');
+      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Falha ao redefinir.')
+      toast.success('Configuração removida.')
+      await loadConfig()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível redefinir.')
     } finally {
-      setVerifyingRegistration(false);
+      setBusy(null)
     }
   }
 
-  async function handleReset() {
-    if (!confirm('This will delete the current WhatsApp config so you can re-enter it. Continue?')) {
-      return;
-    }
+  async function saveQrProvider(provider: QrProvider) {
+    const body =
+      provider === 'baileys'
+        ? { provider }
+        : provider === 'evolution'
+        ? {
+            provider,
+            provider_base_url: evolutionForm.baseUrl,
+            provider_instance_name: evolutionForm.instanceName,
+            provider_api_key:
+              evolutionForm.apiKey === MASKED_TOKEN ? '' : evolutionForm.apiKey,
+            provider_instance_token:
+              evolutionForm.instanceToken === MASKED_TOKEN
+                ? ''
+                : evolutionForm.instanceToken,
+            provider_phone: evolutionForm.phone,
+          }
+        : {
+            provider,
+            provider_base_url: zapiForm.baseUrl,
+            provider_instance_id: zapiForm.instanceId,
+            provider_instance_token:
+              zapiForm.instanceToken === MASKED_TOKEN ? '' : zapiForm.instanceToken,
+            provider_client_token:
+              zapiForm.clientToken === MASKED_TOKEN ? '' : zapiForm.clientToken,
+            provider_phone: zapiForm.phone,
+          }
 
+    const res = await fetch('/api/whatsapp/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Falha ao salvar provedor.')
+    setConfig(data)
+    return data as ProviderConfigResponse
+  }
+
+  async function handleSaveQr(provider: QrProvider) {
+    setBusy(`${provider}-save`)
     try {
-      setResetting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' });
-      const data = await res.json();
-
-      if (!res.ok) {
-        toast.error(data.error || 'Failed to reset configuration');
-        return;
-      }
-
-      toast.success('Configuration cleared. You can now re-enter your credentials.');
-      setConfig(null);
-      setPhoneNumberId('');
-      setWabaId('');
-      setAccessToken('');
-      setVerifyToken('');
-      setTokenEdited(false);
-      setConnectionStatus('disconnected');
-      setResetReason(null);
-      setStatusMessage('');
-    } catch (err) {
-      console.error('Reset error:', err);
-      toast.error('Failed to reset configuration');
+      await saveQrProvider(provider)
+      toast.success(`${providerCopy[provider].label} salvo com sucesso.`)
+      await loadConfig()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao salvar provedor.')
     } finally {
-      setResetting(false);
+      setBusy(null)
     }
   }
 
-  function handleCopyWebhookUrl() {
-    navigator.clipboard.writeText(webhookUrl);
-    toast.success('Webhook URL copied to clipboard');
+  async function connectQr(provider: QrProvider) {
+    setBusy(`${provider}-connect`)
+    try {
+      await saveQrProvider(provider)
+      const res = await fetch('/api/whatsapp/providers/connect', { method: 'POST' })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Falha ao gerar QR Code.')
+      toast.success(
+        data.qr_code
+          ? 'QR Code gerado. Leia com o WhatsApp para conectar.'
+          : 'Conexão iniciada. Consulte o status em alguns segundos.',
+      )
+      await loadConfig()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao conectar.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function refreshStatus() {
+    setBusy('status')
+    try {
+      const res = await fetch('/api/whatsapp/providers/status')
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Falha ao consultar status.')
+      toast.success(`Status: ${statusLabel(data.provider_status)}`)
+      await loadConfig()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao consultar status.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function disconnectQr() {
+    setBusy('disconnect')
+    try {
+      const res = await fetch('/api/whatsapp/providers/disconnect', {
+        method: 'POST',
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Falha ao desconectar.')
+      toast.success('Instância desconectada.')
+      await loadConfig()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao desconectar.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function copy(text: string, label: string) {
+    navigator.clipboard.writeText(text)
+    toast.success(`${label} copiado.`)
   }
 
   if (loading) {
     return (
       <section className="animate-in fade-in-50 duration-200">
         <SettingsPanelHead
-          title="WhatsApp connection"
-          description="Connect your Meta WhatsApp Business API. Credentials, webhook, and setup steps all live here."
+          title="Conexão do WhatsApp"
+          description="Escolha entre API oficial da Meta, Evolution API, Z-API ou DOMINA Mirror."
         />
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-primary" />
         </div>
       </section>
-    );
+    )
   }
 
-  const showResetBanner = resetReason === 'token_corrupted';
+  const currentStatus = config?.provider_status || 'not_configured'
+  const activeProvider = config?.provider || 'meta'
 
   return (
-    <section className="animate-in fade-in-50 duration-200">
+    <section className="animate-in fade-in-50 duration-200 space-y-6">
       <SettingsPanelHead
-        title="WhatsApp connection"
-        description="Connect your Meta WhatsApp Business API. Credentials, webhook, and setup steps all live here."
+        title="Conexão do WhatsApp"
+        description="A mesma caixa de entrada pode usar a API oficial da Meta, uma conexão por QR Code ou o espelhamento somente leitura."
       />
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-      {/* Main config form */}
-      <div className="space-y-6">
-        {/* Corrupted-token reset banner */}
-        {showResetBanner && (
-          <Alert className="bg-amber-950/40 border-amber-600/40">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="size-5 text-amber-400 mt-0.5 shrink-0" />
-              <div className="flex-1">
-                <AlertTitle className="text-amber-200 mb-1">
-                  Stored token can&apos;t be decrypted
-                </AlertTitle>
-                <AlertDescription className="text-amber-100/80 text-sm">
-                  {statusMessage}
-                </AlertDescription>
-                <Button
-                  onClick={handleReset}
-                  disabled={resetting}
-                  size="sm"
-                  className="mt-3 bg-amber-600 hover:bg-amber-700 text-white"
-                >
-                  {resetting ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" />
-                      Resetting...
-                    </>
-                  ) : (
-                    <>
-                      <RotateCcw className="size-4" />
-                      Reset Configuration
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          </Alert>
-        )}
 
-        {/* Connection Status */}
-        <Alert className="bg-card border-border">
-          <div className="flex items-center gap-2">
-            {connectionStatus === 'connected' ? (
-              <CheckCircle2 className="size-4 text-primary" />
-            ) : (
-              <XCircle className="size-4 text-red-500" />
-            )}
-            <AlertTitle className="text-foreground mb-0">
-              {connectionStatus === 'connected' ? 'Credentials valid' : 'Not Connected'}
-            </AlertTitle>
-          </div>
-          <AlertDescription className="text-muted-foreground">
-            {connectionStatus === 'connected'
-              ? 'Your access token authenticates with Meta. See Registration status below for whether webhooks are actually wired.'
-              : statusMessage ||
-                'Configure your Meta API credentials below to connect your WhatsApp Business account.'}
-          </AlertDescription>
-        </Alert>
+      <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+        <AlertTriangle className="size-4" />
+        <AlertTitle>Use a conexão certa para cada operação</AlertTitle>
+        <AlertDescription>
+          Evolution e Z-API são alternativas não oficiais, indicadas para
+          atendimento 1:1, IA, follow-up e automações leves. DOMINA Mirror usa
+          espelhamento por WhatsApp Web e não envia mensagens pelo CRM. Campanhas
+          em massa e modelos oficiais ficam disponíveis apenas pela API oficial da Meta.
+        </AlertDescription>
+      </Alert>
 
-        {/* Registration Status — the "is it actually live?" check.
-            Credentials being valid is necessary but not sufficient;
-            without a successful /register call the number won't
-            receive inbound events. Surface this dimension separately
-            so users don't trust a misleading green banner. */}
-        {config && (
-          <Alert
-            className={
-              isRegistered
-                ? 'bg-emerald-950/30 border-emerald-700/50'
-                : 'bg-amber-950/30 border-amber-700/50'
-            }
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {(['meta', 'evolution', 'zapi', 'baileys'] as Provider[]).map((provider) => (
+          <Card
+            key={provider}
+            className={activeProvider === provider ? 'border-primary/60' : ''}
           >
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2">
-                {isRegistered ? (
-                  <CheckCircle2 className="size-4 text-emerald-400" />
-                ) : (
-                  <AlertTriangle className="size-4 text-amber-400" />
-                )}
-                <AlertTitle
-                  className={
-                    'mb-0 ' + (isRegistered ? 'text-emerald-200' : 'text-amber-200')
-                  }
-                >
-                  {isRegistered
-                    ? 'Registered — Meta will deliver events to wacrm'
-                    : 'Not registered — Meta will not deliver events'}
-                </AlertTitle>
+            <CardHeader className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle className="text-base">{providerCopy[provider].label}</CardTitle>
+                <Badge variant="outline">{providerCopy[provider].badge}</Badge>
               </div>
-              <Button
+              <CardDescription>{providerCopy[provider].description}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Badge
                 variant="outline"
-                size="sm"
-                onClick={handleVerifyRegistration}
-                disabled={verifyingRegistration}
-                className="border-border bg-transparent text-foreground hover:bg-muted h-7"
-              >
-                {verifyingRegistration ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <Zap className="size-3.5" />
-                )}
-                Verify with Meta
-              </Button>
-            </div>
-            <AlertDescription className="text-muted-foreground mt-2 text-xs leading-relaxed">
-              {isRegistered ? (
-                <>
-                  Subscribed since{' '}
-                  {config.registered_at
-                    ? new Date(config.registered_at).toLocaleString()
-                    : 'unknown'}
-                  . Click <strong>Verify with Meta</strong> if events
-                  stop arriving.
-                </>
-              ) : lastRegistrationError ? (
-                <>
-                  Last attempt failed with:{' '}
-                  <span className="text-red-300">
-                    &quot;{lastRegistrationError}&quot;
-                  </span>
-                  . Enter (or correct) the 2-step PIN below and click
-                  Save Configuration to retry.
-                </>
-              ) : (
-                <>
-                  This number was saved before registration tracking
-                  existed, or registration was skipped. Enter the
-                  2-step PIN below and click Save Configuration to
-                  subscribe it.
-                </>
-              )}
-            </AlertDescription>
-
-            {registrationProbe && (
-              <div className="mt-3 rounded border border-border bg-card/60 px-3 py-2 space-y-1.5 text-[11px]">
-                <p className="font-medium text-foreground">
-                  Diagnostic — last run: {' '}
-                  <span className={registrationProbe.live ? 'text-emerald-400' : 'text-amber-400'}>
-                    {registrationProbe.live ? 'live' : 'not live'}
-                  </span>
-                </p>
-                <ul className="space-y-0.5 text-muted-foreground">
-                  {Object.entries(registrationProbe.checks).map(([k, v]) => (
-                    <li key={k} className="flex items-center gap-1.5">
-                      {v === true ? (
-                        <CheckCircle2 className="size-3 text-emerald-400 shrink-0" />
-                      ) : v === false ? (
-                        <XCircle className="size-3 text-red-400 shrink-0" />
-                      ) : (
-                        <span className="size-3 rounded-full border border-border shrink-0" />
-                      )}
-                      <code className="text-muted-foreground">{k}</code>
-                    </li>
-                  ))}
-                </ul>
-                {(registrationProbe.errors ?? []).length > 0 && (
-                  <ul className="pt-1 space-y-0.5 text-red-300">
-                    {registrationProbe.errors?.map((e, i) => (
-                      <li key={i}>• {e}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </Alert>
-        )}
-
-        {/* API Credentials */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-foreground">API Credentials</CardTitle>
-            <CardDescription className="text-muted-foreground">
-              Enter your Meta WhatsApp Business API credentials.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">Phone Number ID</Label>
-              <Input
-                placeholder="e.g. 100234567890123"
-                value={phoneNumberId}
-                onChange={(e) => setPhoneNumberId(e.target.value)}
-                className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">WhatsApp Business Account ID</Label>
-              <Input
-                placeholder="e.g. 100234567890456"
-                value={wabaId}
-                onChange={(e) => setWabaId(e.target.value)}
-                className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">Permanent Access Token</Label>
-              <div className="relative">
-                <Input
-                  type={showToken ? 'text' : 'password'}
-                  placeholder="Enter your access token"
-                  value={accessToken}
-                  onChange={(e) => {
-                    setAccessToken(e.target.value);
-                    setTokenEdited(true);
-                  }}
-                  onFocus={() => {
-                    if (accessToken === MASKED_TOKEN) {
-                      setAccessToken('');
-                      setTokenEdited(true);
-                    }
-                  }}
-                  className="bg-muted border-border text-foreground placeholder:text-muted-foreground pr-10"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken(!showToken)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  {showToken ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </div>
-              {config && !tokenEdited && (
-                <p className="text-xs text-muted-foreground">
-                  Token is hidden for security. Re-enter it to update configuration.
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">Webhook Verify Token</Label>
-              <Input
-                placeholder="Create a custom verify token"
-                value={verifyToken}
-                onChange={(e) => setVerifyToken(e.target.value)}
-                className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
-              />
-              <p className="text-xs text-muted-foreground">
-                A custom string you create. Must match the token you set in Meta webhook settings.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">
-                Two-step verification PIN
-                <span className="ml-1 text-muted-foreground">(optional)</span>
-              </Label>
-              <Input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="6-digit PIN from Meta WhatsApp Manager"
-                value={pin}
-                onChange={(e) =>
-                  setPin(e.target.value.replace(/\D/g, '').slice(0, 6))
+                className={
+                  activeProvider === provider
+                    ? statusTone(currentStatus)
+                    : 'border-border bg-muted text-muted-foreground'
                 }
-                className="bg-muted border-border text-foreground placeholder:text-muted-foreground tracking-widest"
-              />
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                Needed only to wire <strong className="text-muted-foreground">inbound</strong> messages
-                for a <strong className="text-muted-foreground">production</strong> number. Set it in{' '}
-                <strong className="text-muted-foreground">
-                  Meta Business Manager → WhatsApp Accounts → Phone
-                  Numbers → Two-step verification
-                </strong>
-                , then paste it here so wacrm can subscribe the number —
-                otherwise Meta routes inbound events to whichever app
-                last claimed it (the symptom that hits second numbers
-                under a shared WABA).{' '}
-                <strong className="text-muted-foreground">Meta test numbers</strong> have no
-                PIN and are pre-registered — leave this blank for them.
-                Leaving it blank also keeps an existing registration
-                untouched.
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+              >
+                {activeProvider === provider ? statusLabel(currentStatus) : 'Inativo'}
+              </Badge>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
 
-        {/* Webhook URL */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-foreground">Webhook Configuration</CardTitle>
-            <CardDescription className="text-muted-foreground">
-              Use this URL as your webhook callback in the Meta App Dashboard.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-2">
-              <Label className="text-muted-foreground">Webhook Callback URL</Label>
-              <div className="flex gap-2">
-                <Input
-                  readOnly
-                  value={webhookUrl}
-                  className="bg-muted border-border text-muted-foreground font-mono text-sm"
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={handleCopyWebhookUrl}
-                  className="shrink-0 border-border text-muted-foreground hover:text-foreground hover:bg-muted"
-                >
-                  <Copy className="size-4" />
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as Provider)}>
+        <TabsList className="grid w-full grid-cols-4">
+          <TabsTrigger value="meta">
+            <ShieldCheck className="size-4" />
+            Oficial Meta
+          </TabsTrigger>
+          <TabsTrigger value="evolution">
+            <QrCode className="size-4" />
+            Evolution
+          </TabsTrigger>
+          <TabsTrigger value="zapi">
+            <QrCode className="size-4" />
+            Z-API
+          </TabsTrigger>
+          <TabsTrigger value="baileys">
+            <Smartphone className="size-4" />
+            DOMINA Mirror
+          </TabsTrigger>
+        </TabsList>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap gap-3">
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground"
-          >
-            {saving ? (
-              <>
+        <TabsContent value="meta" className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+            <Card>
+              <CardHeader>
+                <CardTitle>API oficial da Meta</CardTitle>
+                <CardDescription>
+                  Recomendado para empresas, templates aprovados, campanhas e
+                  maior previsibilidade operacional.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <Field label="ID do número de telefone">
+                  <Input
+                    value={metaForm.phoneNumberId}
+                    onChange={(event) =>
+                      setMetaForm((prev) => ({
+                        ...prev,
+                        phoneNumberId: event.target.value,
+                      }))
+                    }
+                    placeholder="ex.: 100234567890123"
+                  />
+                </Field>
+
+                <Field label="ID da conta WhatsApp Business">
+                  <Input
+                    value={metaForm.wabaId}
+                    onChange={(event) =>
+                      setMetaForm((prev) => ({ ...prev, wabaId: event.target.value }))
+                    }
+                    placeholder="ex.: 100234567890456"
+                  />
+                </Field>
+
+                <Field label="Token de acesso permanente">
+                  <Input
+                    type="password"
+                    value={metaForm.accessToken}
+                    onFocus={() => {
+                      if (metaForm.accessToken === MASKED_TOKEN) {
+                        setMetaForm((prev) => ({
+                          ...prev,
+                          accessToken: '',
+                          tokenEdited: true,
+                        }))
+                      }
+                    }}
+                    onChange={(event) =>
+                      setMetaForm((prev) => ({
+                        ...prev,
+                        accessToken: event.target.value,
+                        tokenEdited: true,
+                      }))
+                    }
+                    placeholder="Cole o token permanente da Meta"
+                  />
+                </Field>
+
+                <Field label="Token de verificação do webhook">
+                  <Input
+                    value={metaForm.verifyToken}
+                    onChange={(event) =>
+                      setMetaForm((prev) => ({
+                        ...prev,
+                        verifyToken: event.target.value,
+                      }))
+                    }
+                    placeholder="Crie uma palavra-chave de verificação"
+                  />
+                </Field>
+
+                <Field label="PIN de duas etapas">
+                  <Input
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={metaForm.pin}
+                    onChange={(event) =>
+                      setMetaForm((prev) => ({
+                        ...prev,
+                        pin: event.target.value.replace(/\D/g, '').slice(0, 6),
+                      }))
+                    }
+                    placeholder="PIN de 6 dígitos"
+                  />
+                </Field>
+
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <Button onClick={saveMeta} disabled={busy === 'meta-save'}>
+                    {busy === 'meta-save' ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="size-4" />
+                    )}
+                    Salvar Meta
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={testMeta}
+                    disabled={busy === 'meta-test'}
+                  >
+                    {busy === 'meta-test' ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="size-4" />
+                    )}
+                    Testar conexão
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={resetMeta}
+                    disabled={busy === 'meta-reset'}
+                  >
+                    {busy === 'meta-reset' ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <RotateCcw className="size-4" />
+                    )}
+                    Redefinir
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Webhook da Meta</CardTitle>
+                <CardDescription>
+                  Use esta URL no painel do app da Meta e assine o campo
+                  messages.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex gap-2">
+                  <Input readOnly value={webhookUrl} className="font-mono text-xs" />
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    onClick={() => copy(webhookUrl, 'Webhook')}
+                  >
+                    <Copy className="size-4" />
+                  </Button>
+                </div>
+                {activeProvider === 'meta' && (
+                  <StatusHint status={currentStatus} error={config?.last_registration_error} />
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="evolution">
+          <QrProviderPanel
+            provider="evolution"
+            config={config}
+            form={evolutionForm}
+            busy={busy}
+            onChange={(field, value) =>
+              setEvolutionForm((prev) => ({ ...prev, [field]: value }))
+            }
+            onSave={() => handleSaveQr('evolution')}
+            onConnect={() => connectQr('evolution')}
+            onStatus={refreshStatus}
+            onDisconnect={disconnectQr}
+          />
+        </TabsContent>
+
+        <TabsContent value="zapi">
+          <QrProviderPanel
+            provider="zapi"
+            config={config}
+            form={zapiForm}
+            busy={busy}
+            onChange={(field, value) =>
+              setZapiForm((prev) => ({ ...prev, [field]: value }))
+            }
+            onSave={() => handleSaveQr('zapi')}
+            onConnect={() => connectQr('zapi')}
+            onStatus={refreshStatus}
+            onDisconnect={disconnectQr}
+          />
+        </TabsContent>
+
+        <TabsContent value="baileys">
+          <BaileysMirrorPanel
+            config={config}
+            busy={busy}
+            onSave={() => handleSaveQr('baileys')}
+            onConnect={() => connectQr('baileys')}
+            onStatus={refreshStatus}
+            onDisconnect={disconnectQr}
+          />
+        </TabsContent>
+      </Tabs>
+    </section>
+  )
+}
+
+function Field({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="space-y-2">
+      <Label>{label}</Label>
+      {children}
+    </div>
+  )
+}
+
+function StatusHint({
+  status,
+  error,
+}: {
+  status: ProviderConfigResponse['provider_status']
+  error?: string | null
+}) {
+  const connected = status === 'connected'
+  return (
+    <Alert className={connected ? 'border-emerald-300 bg-emerald-50' : ''}>
+      {connected ? (
+        <CheckCircle2 className="size-4 text-emerald-600" />
+      ) : (
+        <XCircle className="size-4 text-red-600" />
+      )}
+      <AlertTitle>{connected ? 'Conexão ativa' : 'Conexão pendente'}</AlertTitle>
+      <AlertDescription>
+        {connected
+          ? 'A configuração ativa desta conta está pronta para uso.'
+          : error || 'Salve e teste a conexão antes de usar o WhatsApp no CRM.'}
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function BaileysMirrorPanel({
+  config,
+  busy,
+  onSave,
+  onConnect,
+  onStatus,
+  onDisconnect,
+}: {
+  config: ProviderConfigResponse | null
+  busy: string | null
+  onSave: () => void
+  onConnect: () => void
+  onStatus: () => void
+  onDisconnect: () => void
+}) {
+  const provider = 'baileys' satisfies Provider
+  const isActive = config?.provider === provider
+  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
+  const qrCode = isActive ? config?.provider_qr_code : null
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <Card>
+        <CardHeader>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <CardTitle>Espelhar WhatsApp sem API externa</CardTitle>
+              <CardDescription>
+                Conecte pelo QR Code do WhatsApp Web. Nesta primeira versão, o
+                DOMINA apenas lê e organiza as conversas.
+              </CardDescription>
+            </div>
+            <Badge variant="outline" className={statusTone(status)}>
+              {statusLabel(status)}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Alert className="border-blue-300 bg-blue-50 text-blue-950">
+            <Smartphone className="size-4" />
+            <AlertTitle>Modo espelhamento: somente leitura</AlertTitle>
+            <AlertDescription>
+              As mensagens recebidas e as respostas enviadas pelo celular aparecem
+              na caixa de entrada. Envio pelo CRM, campanhas, templates, IA
+              automática e fluxos de resposta ficam bloqueados nesse modo.
+            </AlertDescription>
+          </Alert>
+
+          <Alert className="border-amber-300 bg-amber-50 text-amber-950">
+            <AlertTriangle className="size-4" />
+            <AlertTitle>Alternativa prática, não oficial</AlertTitle>
+            <AlertDescription>
+              Esta conexão usa WhatsApp Web por baixo. É útil para acompanhamento
+              rápido, criação de contatos e oportunidades, mas não substitui a API
+              oficial da Meta em operações formais.
+            </AlertDescription>
+          </Alert>
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button onClick={onSave} disabled={busy === 'baileys-save'}>
+              {busy === 'baileys-save' ? (
                 <Loader2 className="size-4 animate-spin" />
-                Saving...
-              </>
-            ) : (
-              'Save Configuration'
-            )}
-          </Button>
-          <Button
-            variant="outline"
-            onClick={handleTestConnection}
-            disabled={testing || !config}
-            className="border-border text-muted-foreground hover:text-foreground hover:bg-muted"
-          >
-            {testing ? (
-              <>
+              ) : (
+                <Smartphone className="size-4" />
+              )}
+              Ativar espelhamento
+            </Button>
+            <Button onClick={onConnect} disabled={busy === 'baileys-connect'}>
+              {busy === 'baileys-connect' ? (
                 <Loader2 className="size-4 animate-spin" />
-                Testing...
-              </>
-            ) : (
-              <>
-                <Zap className="size-4" />
-                Test API Connection
-              </>
-            )}
-          </Button>
-          {config && (
+              ) : (
+                <QrCode className="size-4" />
+              )}
+              Conectar com QR Code
+            </Button>
+            <Button variant="outline" onClick={onStatus} disabled={busy === 'status'}>
+              {busy === 'status' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4" />
+              )}
+              Ver status
+            </Button>
             <Button
               variant="outline"
-              onClick={handleReset}
-              disabled={resetting}
-              className="border-red-900 text-red-400 hover:text-red-300 hover:bg-red-950/40"
+              onClick={onDisconnect}
+              disabled={!isActive || busy === 'disconnect'}
             >
-              {resetting ? (
-                <>
-                  <Loader2 className="size-4 animate-spin" />
-                  Resetting...
-                </>
+              {busy === 'disconnect' ? (
+                <Loader2 className="size-4 animate-spin" />
               ) : (
-                <>
-                  <RotateCcw className="size-4" />
-                  Reset Configuration
-                </>
+                <XCircle className="size-4" />
               )}
+              Desconectar
             </Button>
-          )}
-        </div>
-      </div>
+          </div>
+        </CardContent>
+      </Card>
 
-      {/* Setup Instructions Sidebar */}
-      <div>
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-foreground text-base">Setup Instructions</CardTitle>
-            <CardDescription className="text-muted-foreground">
-              Follow these steps to connect your WhatsApp Business API.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Accordion>
-              <AccordionItem className="border-border">
-                <AccordionTrigger className="text-muted-foreground hover:text-foreground hover:no-underline">
-                  <span className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">1</span>
-                    Create a Meta App
-                  </span>
-                </AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">
-                  <ol className="list-decimal list-inside space-y-1 text-sm">
-                    <li>Go to <span className="text-primary">developers.facebook.com</span></li>
-                    <li>Click &quot;My Apps&quot; and then &quot;Create App&quot;</li>
-                    <li>Select &quot;Business&quot; as the app type</li>
-                    <li>Fill in app details and create</li>
-                  </ol>
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem className="border-border">
-                <AccordionTrigger className="text-muted-foreground hover:text-foreground hover:no-underline">
-                  <span className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">2</span>
-                    Add WhatsApp Product
-                  </span>
-                </AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">
-                  <ol className="list-decimal list-inside space-y-1 text-sm">
-                    <li>In your app dashboard, click &quot;Add Product&quot;</li>
-                    <li>Find &quot;WhatsApp&quot; and click &quot;Set Up&quot;</li>
-                    <li>Follow the setup wizard to link your business</li>
-                  </ol>
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem className="border-border">
-                <AccordionTrigger className="text-muted-foreground hover:text-foreground hover:no-underline">
-                  <span className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">3</span>
-                    Get API Credentials
-                  </span>
-                </AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">
-                  <ol className="list-decimal list-inside space-y-1 text-sm">
-                    <li>Go to WhatsApp &gt; API Setup</li>
-                    <li>Copy your <strong className="text-foreground">Phone Number ID</strong></li>
-                    <li>Copy your <strong className="text-foreground">WhatsApp Business Account ID</strong></li>
-                    <li>Generate a <strong className="text-foreground">Permanent Access Token</strong> from Business Settings &gt; System Users</li>
-                  </ol>
-                </AccordionContent>
-              </AccordionItem>
-
-              <AccordionItem className="border-border">
-                <AccordionTrigger className="text-muted-foreground hover:text-foreground hover:no-underline">
-                  <span className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">4</span>
-                    Configure Webhooks
-                  </span>
-                </AccordionTrigger>
-                <AccordionContent className="text-muted-foreground">
-                  <ol className="list-decimal list-inside space-y-1 text-sm">
-                    <li>Go to WhatsApp &gt; Configuration</li>
-                    <li>Click &quot;Edit&quot; on the Webhook section</li>
-                    <li>Paste the <strong className="text-foreground">Webhook Callback URL</strong> from above</li>
-                    <li>Enter the same <strong className="text-foreground">Verify Token</strong> you set here</li>
-                    <li>Subscribe to &quot;messages&quot; webhook field</li>
-                  </ol>
-                </AccordionContent>
-              </AccordionItem>
-            </Accordion>
-
-            <div className="mt-4 pt-4 border-t border-border">
-              <a
-                href="https://developers.facebook.com/docs/whatsapp/cloud-api/get-started"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm text-primary hover:text-primary/80 transition-colors"
-              >
-                <ExternalLink className="size-3.5" />
-                Meta WhatsApp API Documentation
-              </a>
+      <Card>
+        <CardHeader>
+          <CardTitle>QR Code do espelhamento</CardTitle>
+          <CardDescription>
+            Abra o WhatsApp no celular, entre em aparelhos conectados e leia o QR Code.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {qrCode ? (
+            <div className="rounded-lg border bg-white p-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={qrCode}
+                alt="QR Code DOMINA Mirror"
+                className="mx-auto aspect-square w-full max-w-64 object-contain"
+              />
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          ) : (
+            <div className="flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed bg-muted p-4 text-center text-sm text-muted-foreground">
+              Ative o espelhamento e clique em Conectar com QR Code. O worker
+              DOMINA Mirror precisa estar rodando para gerar o QR.
+            </div>
+          )}
+
+          {isActive && config?.provider_last_error && (
+            <Alert className="border-red-300 bg-red-50 text-red-950">
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Erro do espelhamento</AlertTitle>
+              <AlertDescription>{config.provider_last_error}</AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
     </div>
-    </section>
-  );
+  )
+}
+
+function QrProviderPanel({
+  provider,
+  config,
+  form,
+  busy,
+  onChange,
+  onSave,
+  onConnect,
+  onStatus,
+  onDisconnect,
+}: {
+  provider: ExternalQrProvider
+  config: ProviderConfigResponse | null
+  form:
+    | Record<string, string>
+  busy: string | null
+  onChange: (field: string, value: string) => void
+  onSave: () => void
+  onConnect: () => void
+  onStatus: () => void
+  onDisconnect: () => void
+}) {
+  const isActive = config?.provider === provider
+  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
+  const qrCode = isActive ? config?.provider_qr_code : null
+  const label = providerCopy[provider].label
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <Card>
+        <CardHeader>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <CardTitle>{label}</CardTitle>
+              <CardDescription>{providerCopy[provider].description}</CardDescription>
+            </div>
+            <Badge variant="outline" className={statusTone(status)}>
+              {statusLabel(status)}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Field label="URL/base da API">
+            <Input
+              value={form.baseUrl || ''}
+              onChange={(event) => onChange('baseUrl', event.target.value)}
+              placeholder={
+                provider === 'evolution'
+                  ? 'https://api.sua-evolution.com'
+                  : 'https://api.z-api.io'
+              }
+            />
+          </Field>
+
+          {provider === 'evolution' ? (
+            <>
+              <Field label="Nome da instância">
+                <Input
+                  value={form.instanceName || ''}
+                  onChange={(event) => onChange('instanceName', event.target.value)}
+                  placeholder="ex.: domina-suzy"
+                />
+              </Field>
+              <Field label="Chave global da Evolution API">
+                <Input
+                  type="password"
+                  value={form.apiKey || ''}
+                  onFocus={() => {
+                    if (form.apiKey === MASKED_TOKEN) onChange('apiKey', '')
+                  }}
+                  onChange={(event) => onChange('apiKey', event.target.value)}
+                  placeholder="Cole a apikey da Evolution"
+                />
+              </Field>
+              <Field label="Token da instância (opcional)">
+                <Input
+                  type="password"
+                  value={form.instanceToken || ''}
+                  onFocus={() => {
+                    if (form.instanceToken === MASKED_TOKEN) {
+                      onChange('instanceToken', '')
+                    }
+                  }}
+                  onChange={(event) => onChange('instanceToken', event.target.value)}
+                  placeholder="Opcional, se sua Evolution exigir"
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="ID da instância Z-API">
+                <Input
+                  value={form.instanceId || ''}
+                  onChange={(event) => onChange('instanceId', event.target.value)}
+                  placeholder="ID da instância"
+                />
+              </Field>
+              <Field label="Token da instância">
+                <Input
+                  type="password"
+                  value={form.instanceToken || ''}
+                  onFocus={() => {
+                    if (form.instanceToken === MASKED_TOKEN) {
+                      onChange('instanceToken', '')
+                    }
+                  }}
+                  onChange={(event) => onChange('instanceToken', event.target.value)}
+                  placeholder="Token da instância"
+                />
+              </Field>
+              <Field label="Client-Token">
+                <Input
+                  type="password"
+                  value={form.clientToken || ''}
+                  onFocus={() => {
+                    if (form.clientToken === MASKED_TOKEN) onChange('clientToken', '')
+                  }}
+                  onChange={(event) => onChange('clientToken', event.target.value)}
+                  placeholder="Client-Token da Z-API"
+                />
+              </Field>
+            </>
+          )}
+
+          <Field label="Telefone conectado (opcional)">
+            <Input
+              value={form.phone || ''}
+              onChange={(event) => onChange('phone', event.target.value)}
+              placeholder="ex.: 5579999999999"
+            />
+          </Field>
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Button onClick={onSave} disabled={busy === `${provider}-save`}>
+              {busy === `${provider}-save` ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <PlugZap className="size-4" />
+              )}
+              Salvar provedor
+            </Button>
+            <Button onClick={onConnect} disabled={busy === `${provider}-connect`}>
+              {busy === `${provider}-connect` ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <QrCode className="size-4" />
+              )}
+              Conectar com QR Code
+            </Button>
+            <Button variant="outline" onClick={onStatus} disabled={busy === 'status'}>
+              {busy === 'status' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4" />
+              )}
+              Ver status
+            </Button>
+            <Button
+              variant="outline"
+              onClick={onDisconnect}
+              disabled={!isActive || busy === 'disconnect'}
+            >
+              {busy === 'disconnect' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <XCircle className="size-4" />
+              )}
+              Desconectar
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>QR Code</CardTitle>
+          <CardDescription>
+            Leia no WhatsApp do aparelho que será usado na operação.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {qrCode ? (
+            <div className="rounded-lg border bg-white p-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={qrCode}
+                alt={`QR Code ${label}`}
+                className="mx-auto aspect-square w-full max-w-64 object-contain"
+              />
+            </div>
+          ) : (
+            <div className="flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed bg-muted text-center text-sm text-muted-foreground">
+              Salve o provedor e clique em Conectar com QR Code.
+            </div>
+          )}
+
+          {isActive && config?.provider_webhook_url && (
+            <div className="space-y-2">
+              <Label>Webhook configurado</Label>
+              <Input readOnly value={config.provider_webhook_url} className="font-mono text-xs" />
+            </div>
+          )}
+
+          {isActive && config?.provider_last_error && (
+            <Alert className="border-red-300 bg-red-50 text-red-950">
+              <AlertTriangle className="size-4" />
+              <AlertTitle>Erro do provedor</AlertTitle>
+              <AlertDescription>{config.provider_last_error}</AlertDescription>
+            </Alert>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
 }

@@ -20,6 +20,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
+import { getActiveProvider, providerLabel } from '@/lib/whatsapp/providers';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -123,6 +124,16 @@ export async function createBroadcast(
       400
     );
   }
+
+  const provider = getActiveProvider(config as Record<string, unknown>);
+  if (provider !== 'meta') {
+    throw new BroadcastError(
+      'provider_feature_unavailable',
+      `Campanhas em massa e modelos oficiais exigem a API oficial da Meta. Provedor ativo: ${providerLabel(provider)}.`,
+      400
+    );
+  }
+
   const accessToken = decrypt(config.access_token);
 
   // Template row (once) for header/button components; guard a

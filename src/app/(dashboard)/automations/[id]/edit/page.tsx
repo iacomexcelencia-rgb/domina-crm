@@ -11,6 +11,8 @@ import {
   type ServerStepNode,
 } from "@/components/automations/automation-builder"
 import type { AutomationTriggerType } from "@/types"
+import { useAuth } from "@/hooks/use-auth"
+import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon"
 
 export default function EditAutomationPage({
   params,
@@ -19,10 +21,12 @@ export default function EditAutomationPage({
 }) {
   const { id } = use(params)
   const router = useRouter()
+  const { isPlatformAdmin, profileLoading } = useAuth()
   const [initial, setInitial] = useState<BuilderInitial | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (profileLoading || !isPlatformAdmin) return
     let cancelled = false
     async function load() {
       const res = await fetch(`/api/automations/${id}`)
@@ -46,7 +50,19 @@ export default function EditAutomationPage({
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, profileLoading, isPlatformAdmin])
+
+  if (profileLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (!isPlatformAdmin) {
+    return <PreviewModuleComingSoon moduleKey="automations" />
+  }
 
   if (error) {
     return (

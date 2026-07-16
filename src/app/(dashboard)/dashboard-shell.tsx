@@ -7,6 +7,73 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { PresenceHeartbeat } from "@/components/presence/presence-heartbeat";
 
+const CORE_DEV_WARMUP_ROUTES = [
+  "/inbox",
+  "/contacts",
+  "/pipelines",
+  "/radar",
+  "/settings",
+  "/notifications",
+] as const;
+
+const ADMIN_DEV_WARMUP_ROUTES = [
+  "/flows",
+  "/broadcasts",
+  "/automations",
+  "/agents",
+] as const;
+
+function DevRouteWarmup() {
+  const { isPlatformAdmin, profileLoading } = useAuth();
+
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "development") return;
+    if (profileLoading) return;
+
+    const marker = isPlatformAdmin
+      ? "domina-crm.dev-routes-warmed.admin.v2"
+      : "domina-crm.dev-routes-warmed.core.v2";
+    if (sessionStorage.getItem(marker)) return;
+    sessionStorage.setItem(marker, "1");
+
+    let started = false;
+    const warmRoutes = async () => {
+      const routes = isPlatformAdmin
+        ? [...CORE_DEV_WARMUP_ROUTES, ...ADMIN_DEV_WARMUP_ROUTES]
+        : CORE_DEV_WARMUP_ROUTES;
+      for (const route of routes) {
+        try {
+          await fetch(route, {
+            cache: "no-store",
+            credentials: "same-origin",
+            headers: { "x-domina-dev-warmup": "1" },
+          });
+        } catch {
+          // A route failure should not prevent the remaining modules from
+          // being prepared. The real navigation will still surface errors.
+        }
+      }
+    };
+
+    const idleId = window.requestIdleCallback(
+      () => {
+        started = true;
+        void warmRoutes();
+      },
+      { timeout: 2500 },
+    );
+
+    return () => {
+      if (!started) {
+        window.cancelIdleCallback(idleId);
+        sessionStorage.removeItem(marker);
+      }
+    };
+  }, [profileLoading, isPlatformAdmin]);
+
+  return null;
+}
+
 // Auth-gated dashboard shell. Extracted from the layout so the layout
 // itself can stay a server component and export metadata (noindex) —
 // client components can't export Next's metadata object.
@@ -44,6 +111,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
       {/* Reports this tab's online/away presence once we know a user is
           signed in. Headless — renders nothing. */}
       <PresenceHeartbeat />
+      <DevRouteWarmup />
       <Sidebar open={sidebarOpen} onClose={closeSidebar} />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} />

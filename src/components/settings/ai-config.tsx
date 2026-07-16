@@ -77,7 +77,7 @@ export function AiConfig() {
       const res = await fetch('/api/ai/config');
       const data = await res.json();
       if (!res.ok) {
-        toast.error(data.error ?? 'Failed to load AI configuration');
+        toast.error(data.error ?? 'Não foi possível carregar a configuração de IA');
         return;
       }
       if (data.configured) {
@@ -96,7 +96,7 @@ export function AiConfig() {
         setEmbeddingsKeyEdited(false);
       }
     } catch {
-      toast.error('Failed to load AI configuration');
+      toast.error('Não foi possível carregar a configuração de IA');
     } finally {
       setLoading(false);
     }
@@ -149,10 +149,10 @@ export function AiConfig() {
         }),
       });
       const data = await res.json();
-      if (res.ok) toast.success('Key works — the provider responded.');
-      else toast.error(data.error ?? 'The provider rejected the request.');
+      if (res.ok) toast.success('Chave validada: o provedor respondeu.');
+      else toast.error(data.error ?? 'O provedor recusou a solicitação.');
     } catch {
-      toast.error('Could not reach the provider.');
+      toast.error('Não foi possível acessar o provedor.');
     } finally {
       setTesting(false);
     }
@@ -160,11 +160,11 @@ export function AiConfig() {
 
   const handleSave = async () => {
     if (!model.trim()) {
-      toast.error('Enter a model name.');
+      toast.error('Informe o nome do modelo.');
       return;
     }
     if (!configured && !keyEdited) {
-      toast.error('Enter your API key.');
+      toast.error('Informe sua chave de API.');
       return;
     }
     setSaving(true);
@@ -176,13 +176,13 @@ export function AiConfig() {
       });
       const data = await res.json();
       if (res.ok) {
-        toast.success('AI assistant saved.');
+        toast.success('Assistente de IA salvo.');
         await fetchConfig();
       } else {
-        toast.error(data.error ?? 'Failed to save.');
+        toast.error(data.error ?? 'Não foi possível salvar.');
       }
     } catch {
-      toast.error('Failed to save.');
+      toast.error('Não foi possível salvar.');
     } finally {
       setSaving(false);
     }
@@ -193,7 +193,7 @@ export function AiConfig() {
     try {
       const res = await fetch('/api/ai/config', { method: 'DELETE' });
       if (res.ok) {
-        toast.success('AI configuration removed.');
+        toast.success('Configuração de IA removida.');
         setConfigured(false);
         setHasStoredKey(false);
         setApiKey('');
@@ -203,10 +203,10 @@ export function AiConfig() {
         setSystemPrompt('');
       } else {
         const data = await res.json();
-        toast.error(data.error ?? 'Failed to remove.');
+        toast.error(data.error ?? 'Não foi possível remover.');
       }
     } catch {
-      toast.error('Failed to remove.');
+      toast.error('Não foi possível remover.');
     } finally {
       setRemoving(false);
     }
@@ -215,7 +215,7 @@ export function AiConfig() {
   if (loading || profileLoading) {
     return (
       <div className="flex items-center justify-center py-16 text-muted-foreground">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading…
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Carregando...
       </div>
     );
   }
@@ -225,13 +225,13 @@ export function AiConfig() {
   return (
     <div>
       <SettingsPanelHead
-        title="Agent setup"
-        description="Bring your own OpenAI or Anthropic key. wacrm calls the provider directly with your key — no per-seat AI fees, and your data stays yours. This powers AI-drafted replies in the inbox, the auto-reply bot, and the Playground."
+        title="Configuração do agente"
+        description="Use sua própria chave OpenAI ou Anthropic. O DOMINA CRM chama o provedor diretamente com sua chave, sem custo por assento de IA, e seus dados continuam seus. Isso alimenta respostas sugeridas na caixa de entrada, o bot de resposta automática e o simulador."
       />
 
       {!canEdit && (
         <p className="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          Only admins and owners can change the AI configuration.
+          Apenas administradores e proprietários podem alterar a configuração de IA.
         </p>
       )}
 
@@ -239,17 +239,17 @@ export function AiConfig() {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <Sparkles className="h-4 w-4 text-primary" /> Provider & key
+              <Sparkles className="h-4 w-4 text-primary" /> Provedor e chave
             </CardTitle>
             <CardDescription>
-              Your key is encrypted at rest (AES-256-GCM) and never shown again
-              after saving.
+              Sua chave é criptografada em repouso (AES-256-GCM) e nunca é exibida novamente
+              depois de salva.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label>Provider</Label>
+                <Label>Provedor</Label>
                 <Select
                   value={provider}
                   onValueChange={(v) => handleProviderChange(v as AiProvider)}
@@ -268,7 +268,7 @@ export function AiConfig() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="ai-model">Model</Label>
+                <Label htmlFor="ai-model">Modelo</Label>
                 <Input
                   id="ai-model"
                   value={model}
@@ -280,7 +280,7 @@ export function AiConfig() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="ai-key">API key</Label>
+              <Label htmlFor="ai-key">Chave de API</Label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <Input
@@ -324,16 +324,16 @@ export function AiConfig() {
                   ) : (
                     <CheckCircle2 className="mr-2 h-4 w-4" />
                   )}
-                  Test key
+                  Testar chave
                 </Button>
               </div>
             </div>
 
             <div className="space-y-2">
               <Label htmlFor="ai-embeddings-key">
-                Embeddings key{' '}
+                Chave de embeddings{' '}
                 <span className="font-normal text-muted-foreground">
-                  (optional — enables semantic knowledge-base search)
+                  (opcional: ativa busca semântica na base de conhecimento)
                 </span>
               </Label>
               <Input
@@ -355,11 +355,11 @@ export function AiConfig() {
                 autoComplete="off"
               />
               <p className="text-xs text-muted-foreground">
-                An OpenAI key used only to embed your knowledge base
+                Uma chave OpenAI usada apenas para gerar embeddings da sua base de conhecimento
                 (text-embedding-3-small)
-                {provider === 'openai' ? ' — can be the same key as above' : ''}.
-                Leave blank to use keyword search instead. Clear it to turn
-                semantic search off.
+                {provider === 'openai' ? ' — pode ser a mesma chave acima' : ''}.
+                Deixe em branco para usar busca por palavras-chave. Apague para
+                desativar a busca semântica.
               </p>
             </div>
           </CardContent>
@@ -367,21 +367,21 @@ export function AiConfig() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Behaviour</CardTitle>
+            <CardTitle className="text-base">Comportamento</CardTitle>
             <CardDescription>
-              Tell the assistant about your business — products, tone, what it
-              may and may not promise. This context feeds both drafts and
-              auto-replies.
+              Explique ao assistente sobre sua empresa: produtos, tom de voz,
+              o que ele pode ou não prometer. Esse contexto alimenta rascunhos
+              e respostas automáticas.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="ai-prompt">Business context & instructions</Label>
+              <Label htmlFor="ai-prompt">Contexto da empresa e instruções</Label>
               <Textarea
                 id="ai-prompt"
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
-                placeholder="e.g. We are Acme, a coffee-equipment store. Be warm and concise. Never quote prices or delivery dates — hand off to a human for those."
+                placeholder="Ex.: somos a Acme, uma loja de equipamentos para café. Seja cordial e objetivo. Nunca informe preços ou prazos de entrega; transfira para uma pessoa nesses casos."
                 rows={5}
                 disabled={disabled}
               />
@@ -390,11 +390,10 @@ export function AiConfig() {
             <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
               <div>
                 <p className="text-sm font-medium text-foreground">
-                  Enable AI assistant
+                  Ativar assistente de IA
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Master switch. Turns on the “Draft with AI” button in the
-                  inbox.
+                  Chave geral. Ativa o botão “Rascunhar com IA” na caixa de entrada.
                 </p>
               </div>
               <Switch
@@ -407,12 +406,12 @@ export function AiConfig() {
             <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
               <div>
                 <p className="text-sm font-medium text-foreground">
-                  Auto-reply to inbound messages
+                  Responder automaticamente mensagens recebidas
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  The bot answers new inbound messages automatically (only when
-                  no flow handles them and no agent is assigned). Hands off to a
-                  human when it can’t help.
+                  O bot responde automaticamente novas mensagens recebidas quando
+                  nenhum fluxo trata a conversa e nenhum agente está atribuído.
+                  Ele transfere para uma pessoa quando não consegue ajudar.
                 </p>
               </div>
               <Switch
@@ -424,9 +423,9 @@ export function AiConfig() {
 
             <div className="flex items-center justify-between gap-4">
               <div>
-                <Label htmlFor="ai-max">Max auto-replies per conversation</Label>
+                <Label htmlFor="ai-max">Máximo de respostas automáticas por conversa</Label>
                 <p className="text-xs text-muted-foreground">
-                  After this many bot replies in one thread, the bot goes quiet.
+                  Depois dessa quantidade de respostas do bot na mesma conversa, ele para de responder.
                 </p>
               </div>
               <Input
@@ -470,7 +469,7 @@ export function AiConfig() {
               ) : (
                 <Trash2 className="mr-2 h-4 w-4" />
               )}
-              Remove
+              Remover
             </Button>
           ) : (
             <span />
@@ -478,7 +477,7 @@ export function AiConfig() {
 
           <Button onClick={handleSave} disabled={disabled}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Save
+            Salvar
           </Button>
         </div>
       </div>
