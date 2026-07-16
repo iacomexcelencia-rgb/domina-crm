@@ -60,6 +60,9 @@ Importante:
 - O app principal esta na Vercel.
 - O DOMINA Mirror/Baileys nao deve rodar dentro da Vercel, pois precisa de processo Node persistente.
 - Para o Mirror em producao, hospedar `npm run mirror:start` em Railway, Render, Fly.io, VPS ou Docker com disco persistente.
+- Foi adicionado `Dockerfile.mirror` para empacotar somente o worker DOMINA Mirror.
+- Foi adicionado `docs/domina-mirror-production.md` com passo a passo de Railway/Render, variaveis e volume persistente.
+- Caminho recomendado do volume persistente: `/app/.mirror-sessions`.
 
 ## Modulos Em Breve
 

@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
+COPY tsconfig.json ./
+COPY workers ./workers
+COPY src/lib/whatsapp/baileys-identity.ts ./src/lib/whatsapp/baileys-identity.ts
+
+CMD ["npm", "run", "mirror:start"]
