@@ -33,6 +33,7 @@ yarn-error.log*
 .codex-dev-server*.log
 .mirror-worker*.log
 .mirror-sessions/
+.superpowers/
 
 # env files (can opt-in for committing if needed)
 .env*
