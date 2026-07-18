@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
@@ -17,6 +18,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ModeToggle } from "@/components/layout/mode-toggle";
+import {
+  InstallDominaIosDialog,
+  InstallDominaMenuItem,
+} from "@/components/pwa/install-domina-menu-item";
 
 const pageTitles: Record<string, string> = {
   "/dashboard": "Painel",
@@ -47,6 +52,7 @@ interface HeaderProps {
 export function Header({ onOpenSidebar }: HeaderProps) {
   const pathname = usePathname();
   const { profile, signOut } = useAuth();
+  const [iosInstallDialogOpen, setIosInstallDialogOpen] = useState(false);
   const title = getPageTitle(pathname);
 
   const initial =
@@ -130,6 +136,9 @@ export function Header({ onOpenSidebar }: HeaderProps) {
             <SettingsIcon className="size-4" />
             Configuracoes
           </DropdownMenuItem>
+          <InstallDominaMenuItem
+            onShowIosInstructions={() => setIosInstallDialogOpen(true)}
+          />
           <DropdownMenuSeparator className="bg-border" />
           <DropdownMenuItem
             onClick={signOut}
@@ -140,6 +149,10 @@ export function Header({ onOpenSidebar }: HeaderProps) {
           </DropdownMenuItem>
         </DropdownMenuContent>
         </DropdownMenu>
+        <InstallDominaIosDialog
+          open={iosInstallDialogOpen}
+          onOpenChange={setIosInstallDialogOpen}
+        />
       </div>
     </header>
   );

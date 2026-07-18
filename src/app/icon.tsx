@@ -1,45 +1,45 @@
-import { ImageResponse } from "next/og";
+import { ImageResponse } from 'next/og';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-// Replaces the default Next.js favicon with the brand mark — Hostinger
-// violet rounded square + white chat-square glyph — matching the
-// sidebar logo in `src/components/layout/sidebar.tsx`. Next.js renders
-// this at build time and auto-injects <link rel="icon"> into <head>.
-//
-// This route takes precedence over src/app/favicon.ico, which is the
-// Next.js default and can stay on disk harmlessly (or be removed).
+export const runtime = 'nodejs';
+export const size = { width: 64, height: 64 };
+export const contentType = 'image/png';
 
-export const runtime = "edge";
-export const size = { width: 32, height: 32 };
-export const contentType = "image/png";
+export default async function Icon() {
+  const logoData = await readFile(
+    join(process.cwd(), 'public', 'brand', 'domina-crm.png'),
+    'base64'
+  );
 
-export default function Icon() {
   return new ImageResponse(
-    (
-      <div
+    <div
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
+        background: '#F6F8FC',
+        border: '2px solid #071126',
+        borderRadius: 12,
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element -- ImageResponse requires a native image element. */}
+      <img
+        src={`data:image/png;base64,${logoData}`}
+        alt=""
+        width={203}
+        height={203}
         style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          background: "#071126",
-          border: "1px solid #2f6bff",
-          borderRadius: 6,
+          position: 'absolute',
+          left: -71,
+          top: -38,
         }}
-      >
-        <div
-          style={{
-            color: "#ffffff",
-            fontFamily: "Inter, Arial, sans-serif",
-            fontSize: 19,
-            fontWeight: 800,
-            lineHeight: 1,
-          }}
-        >
-          D
-        </div>
-      </div>
-    ),
-    { ...size },
+      />
+    </div>,
+    { ...size }
   );
 }

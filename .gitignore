@@ -31,6 +31,7 @@ yarn-error.log*
 .pnpm-debug.log*
 .next-dev*.log
 .codex-dev-server*.log
+.codex-pwa-server*.log
 .mirror-worker*.log
 .mirror-sessions/
 .superpowers/

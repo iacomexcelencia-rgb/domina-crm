@@ -1,9 +1,9 @@
-import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
-import Script from "next/script";
-import "./globals.css";
-import { ThemeProvider } from "@/hooks/use-theme";
-import { ThemedToaster } from "@/components/themed-toaster";
+import type { Metadata, Viewport } from 'next';
+import { Inter } from 'next/font/google';
+import Script from 'next/script';
+import './globals.css';
+import { ThemeProvider } from '@/hooks/use-theme';
+import { ThemedToaster } from '@/components/themed-toaster';
 import {
   BRAND_MIGRATION_KEY,
   BRAND_MIGRATION_VERSION,
@@ -13,26 +13,61 @@ import {
   MODES,
   STORAGE_KEY,
   THEME_IDS,
-} from "@/lib/themes";
+} from '@/lib/themes';
 
 const inter = Inter({
-  variable: "--font-sans",
-  subsets: ["latin"],
+  variable: '--font-sans',
+  subsets: ['latin'],
 });
 
+const SITE_URL =
+  process.env.NEXT_PUBLIC_SITE_URL ?? 'https://dominacrm.vercel.app';
+const SITE_DESCRIPTION =
+  'CRM comercial para equipes que vendem, acompanham oportunidades e atendem pelo WhatsApp.';
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
+  applicationName: 'DOMINA CRM',
   title: {
-    default: "DOMINA CRM",
-    template: "%s — DOMINA CRM",
+    default: 'DOMINA CRM',
+    template: '%s — DOMINA CRM',
   },
-  description:
-    "CRM comercial para equipes que vendem, acompanham oportunidades e atendem pelo WhatsApp.",
+  description: SITE_DESCRIPTION,
+  alternates: {
+    canonical: '/',
+  },
+  manifest: '/manifest.webmanifest',
+  openGraph: {
+    type: 'website',
+    locale: 'pt_BR',
+    url: '/',
+    siteName: 'DOMINA CRM',
+    title: 'DOMINA CRM',
+    description: SITE_DESCRIPTION,
+    images: [
+      {
+        url: '/opengraph-image.png',
+        width: 1200,
+        height: 630,
+        alt: 'DOMINA CRM - Gestao comercial inteligente',
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'DOMINA CRM',
+    description: SITE_DESCRIPTION,
+    images: ['/twitter-image.png'],
+  },
   robots: {
     index: false,
     follow: false,
   },
   icons: {
-    icon: [{ url: "/icon" }],
+    icon: [{ url: '/icon', type: 'image/png', sizes: '64x64' }],
+    apple: [
+      { url: '/apple-icon.png', type: 'image/png', sizes: '180x180' },
+    ],
   },
   formatDetection: {
     email: false,
@@ -43,10 +78,10 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F6F8FC" },
-    { media: "(prefers-color-scheme: dark)", color: "#071126" },
+    { media: '(prefers-color-scheme: light)', color: '#F6F8FC' },
+    { media: '(prefers-color-scheme: dark)', color: '#071126' },
   ],
-  colorScheme: "dark light",
+  colorScheme: 'dark light',
 };
 
 // Inline boot script — runs before React hydrates so the user's
@@ -115,7 +150,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }}
         />
       </head>
-      <body className="min-h-full bg-background text-foreground font-sans">
+      <body className="bg-background text-foreground min-h-full font-sans">
         <ThemeProvider>
           {children}
           <ThemedToaster />
