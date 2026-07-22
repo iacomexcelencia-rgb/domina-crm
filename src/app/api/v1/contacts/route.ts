@@ -24,6 +24,7 @@ import {
   resolveAuditUserId,
   ContactError,
 } from '@/lib/api/v1/contacts';
+import { normalizeCity, validateStateCode } from '@/lib/contacts/location';
 
 // PostgREST filter values are comma/paren-delimited; strip anything
 // that could break the `.or()` grammar before interpolating a search
@@ -39,6 +40,13 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const search = sanitizeSearch(url.searchParams.get('search') ?? '');
     const tag = url.searchParams.get('tag');
+    let stateCode: string | null;
+    try {
+      stateCode = validateStateCode(url.searchParams.get('state'));
+    } catch {
+      return fail('bad_request', "'state' must be a valid Brazilian state code", 400);
+    }
+    const city = normalizeCity(url.searchParams.get('city'));
 
     // When filtering by tag, add an aliased INNER join on contact_tags
     // used purely for the WHERE — the parent is kept only if it has the
@@ -56,12 +64,16 @@ export async function GET(request: Request) {
       .eq('account_id', ctx.accountId);
 
     if (search) {
-      query = query.or(`name.ilike.*${search}*,phone.ilike.*${search}*`);
+      query = query.or(
+        `name.ilike.*${search}*,phone.ilike.*${search}*,email.ilike.*${search}*,company.ilike.*${search}*,city.ilike.*${search}*,state_code.ilike.*${search}*`
+      );
     }
 
     if (tag) {
       query = query.eq('tag_filter.tag_id', tag);
     }
+    if (stateCode) query = query.eq('state_code', stateCode);
+    if (city) query = query.ilike('city', city);
 
     query = query
       .order('created_at', { ascending: false })
@@ -111,6 +123,12 @@ export async function POST(request: Request) {
     }
 
     const auditUserId = await resolveAuditUserId(ctx.supabase, ctx.accountId);
+    let stateCode: string | null;
+    try {
+      stateCode = validateStateCode(body.state_code);
+    } catch {
+      return fail('bad_request', "'state_code' must be a valid Brazilian state code", 400);
+    }
 
     const { id, created } = await findOrCreateContact(
       ctx.supabase,
@@ -121,6 +139,8 @@ export async function POST(request: Request) {
         name: typeof body.name === 'string' ? body.name : undefined,
         email: typeof body.email === 'string' ? body.email : undefined,
         company: typeof body.company === 'string' ? body.company : undefined,
+        city: typeof body.city === 'string' ? normalizeCity(body.city) : undefined,
+        state_code: stateCode,
       }
     );
 

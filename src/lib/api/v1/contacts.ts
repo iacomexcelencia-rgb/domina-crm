@@ -12,6 +12,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { resolveImportTagIds } from '@/lib/contacts/resolve-import-tags';
 import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils';
+import { normalizeCity, normalizeStateCode } from '@/lib/contacts/location';
 
 /** Row select that embeds the contact's tags for serialization. */
 export const CONTACT_SELECT = '*, contact_tags(tags(*))';
@@ -22,6 +23,8 @@ export interface ApiContact {
   name: string | null;
   email: string | null;
   company: string | null;
+  city: string | null;
+  state_code: string | null;
   avatar_url: string | null;
   tags: { id: string; name: string; color: string }[];
   created_at: string;
@@ -49,6 +52,8 @@ export function serializeContact(row: Record<string, unknown>): ApiContact {
     name: (row.name as string | null) ?? null,
     email: (row.email as string | null) ?? null,
     company: (row.company as string | null) ?? null,
+    city: (row.city as string | null) ?? null,
+    state_code: (row.state_code as string | null) ?? null,
     avatar_url: (row.avatar_url as string | null) ?? null,
     tags: joins
       .map((j) => j.tags)
@@ -98,6 +103,8 @@ export interface ContactInput {
   name?: string | null;
   email?: string | null;
   company?: string | null;
+  city?: string | null;
+  state_code?: string | null;
 }
 
 /**
@@ -132,6 +139,8 @@ export async function findOrCreateContact(
       name: input.name ?? sanitized,
       email: input.email ?? null,
       company: input.company ?? null,
+      city: normalizeCity(input.city),
+      state_code: normalizeStateCode(input.state_code),
     })
     .select('id')
     .single();

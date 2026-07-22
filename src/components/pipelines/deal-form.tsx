@@ -32,6 +32,11 @@ import {
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  BRAZIL_STATES,
+  normalizeCity,
+  normalizeStateCode,
+} from "@/lib/contacts/location";
 
 interface DealFormProps {
   open: boolean;
@@ -63,6 +68,8 @@ export function DealForm({
   const [assignedTo, setAssignedTo] = useState("");
   const [expectedCloseDate, setExpectedCloseDate] = useState("");
   const [notes, setNotes] = useState("");
+  const [city, setCity] = useState("");
+  const [stateCode, setStateCode] = useState("");
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -92,6 +99,8 @@ export function DealForm({
       setAssignedTo(deal.assigned_to ?? "");
       setExpectedCloseDate(deal.expected_close_date ?? "");
       setNotes(deal.notes ?? "");
+      setCity(deal.contact?.city ?? "");
+      setStateCode(deal.contact?.state_code ?? "");
     } else {
       setTitle("");
       setValue("");
@@ -101,6 +110,8 @@ export function DealForm({
       setAssignedTo("");
       setExpectedCloseDate("");
       setNotes("");
+      setCity("");
+      setStateCode("");
     }
   }, [open, deal, defaultStageId, stages, defaultCurrency]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -162,10 +173,24 @@ export function DealForm({
 
   async function handleSave() {
     if (!title.trim() || !contactId || !stageId) {
-      toast.error("Title, contact, and stage are required");
+      toast.error("Título, contato e etapa são obrigatórios");
       return;
     }
     setSaving(true);
+
+    const { error: contactError } = await supabase
+      .from("contacts")
+      .update({
+        city: normalizeCity(city),
+        state_code: normalizeStateCode(stateCode),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", contactId);
+    if (contactError) {
+      toast.error("Não foi possível atualizar a localização do contato");
+      setSaving(false);
+      return;
+    }
 
     const payload = {
       title: title.trim(),
@@ -185,7 +210,7 @@ export function DealForm({
         .update(payload)
         .eq("id", deal.id);
       if (error) {
-        toast.error("Failed to save deal");
+        toast.error("Não foi possível salvar o negócio");
         setSaving(false);
         return;
       }
@@ -195,12 +220,12 @@ export function DealForm({
       } = await supabase.auth.getSession();
       const user = session?.user;
       if (!user) {
-        toast.error("Not signed in");
+        toast.error("Você precisa estar autenticado");
         setSaving(false);
         return;
       }
       if (!accountId) {
-        toast.error("Your profile is not linked to an account.");
+        toast.error("Seu perfil não está vinculado a uma conta.");
         setSaving(false);
         return;
       }
@@ -208,14 +233,14 @@ export function DealForm({
         .from("deals")
         .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" });
       if (error) {
-        toast.error("Failed to create deal");
+        toast.error("Não foi possível criar o negócio");
         setSaving(false);
         return;
       }
     }
 
     setSaving(false);
-    toast.success(deal ? "Deal updated" : "Deal created");
+    toast.success(deal ? "Negócio atualizado" : "Negócio criado");
     onOpenChange(false);
     onSaved();
   }
@@ -282,7 +307,15 @@ export function DealForm({
               <Label className="text-muted-foreground">Contato</Label>
               <select
                 value={contactId}
-                onChange={(e) => setContactId(e.target.value)}
+                onChange={(e) => {
+                  const nextContactId = e.target.value;
+                  const selectedContact = contacts.find(
+                    (contact) => contact.id === nextContactId,
+                  );
+                  setContactId(nextContactId);
+                  setCity(selectedContact?.city ?? "");
+                  setStateCode(selectedContact?.state_code ?? "");
+                }}
                 className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
               >
                 <option value="">Selecione um contato</option>
@@ -302,6 +335,31 @@ export function DealForm({
                   Abrir conversa vinculada
                 </Link>
               )}
+            </div>
+
+            <div className="grid grid-cols-[1fr_100px] gap-3">
+              <div className="grid gap-2">
+                <Label className="text-muted-foreground">Cidade</Label>
+                <Input
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Aracaju"
+                  className="border-border bg-muted text-foreground"
+                />
+              </div>
+              <div className="grid gap-2">
+                <Label className="text-muted-foreground">UF</Label>
+                <select
+                  value={stateCode}
+                  onChange={(e) => setStateCode(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                >
+                  <option value="">-</option>
+                  {BRAZIL_STATES.map((state) => (
+                    <option key={state} value={state}>{state}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-[1fr_110px] gap-3">

@@ -63,6 +63,11 @@ interface ContactWithTags extends Contact {
   tags?: Tag[];
 }
 
+interface ContactLocationOption {
+  state_code: string | null;
+  city: string | null;
+}
+
 export default function ContactsPage() {
   const supabase = createClient();
   const canEdit = useCan('send-messages');
@@ -75,6 +80,9 @@ export default function ContactsPage() {
   const [totalCount, setTotalCount] = useState(0);
   // Tag filter — contacts shown must have ANY of these tags (OR).
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  const [selectedStateCode, setSelectedStateCode] = useState('');
+  const [selectedCity, setSelectedCity] = useState('');
+  const [locations, setLocations] = useState<ContactLocationOption[]>([]);
 
   // Modals
   const [formOpen, setFormOpen] = useState(false);
@@ -116,6 +124,11 @@ export default function ContactsPage() {
     }
   }, [supabase]);
 
+  const fetchLocations = useCallback(async () => {
+    const { data, error } = await supabase.rpc('list_contact_locations');
+    if (!error) setLocations((data ?? []) as ContactLocationOption[]);
+  }, [supabase]);
+
   const fetchContacts = useCallback(async () => {
     const seq = ++fetchSeq.current;
     setLoading(true);
@@ -131,14 +144,16 @@ export default function ContactsPage() {
     let contactRows: Contact[];
     let count: number;
 
-    if (selectedTagIds.length > 0) {
+    if (selectedTagIds.length > 0 || selectedStateCode || selectedCity) {
       // Tag filter active — resolve it server-side (join + distinct +
       // windowed total count + pagination) so a tag covering many
       // contacts can't silently truncate the result or overflow an IN
       // clause. See migration 025_filter_contacts_by_tags.
-      const { data, error } = await supabase.rpc('filter_contacts_by_tags', {
+      const { data, error } = await supabase.rpc('filter_contacts', {
         p_tag_ids: selectedTagIds,
         p_search: term || null,
+        p_state_code: selectedStateCode || null,
+        p_city: selectedCity || null,
         p_limit: PAGE_SIZE,
         p_offset: from,
       });
@@ -160,7 +175,9 @@ export default function ContactsPage() {
 
       if (term) {
         const like = `%${term}%`;
-        query = query.or(`name.ilike.${like},phone.ilike.${like},email.ilike.${like}`);
+        query = query.or(
+          `name.ilike.${like},phone.ilike.${like},email.ilike.${like},company.ilike.${like},city.ilike.${like},state_code.ilike.${like}`
+        );
       }
 
       const { data, count: exactCount, error } = await query;
@@ -205,7 +222,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, tagsMap]);
+  }, [supabase, page, search, selectedTagIds, selectedStateCode, selectedCity, tagsMap]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -214,7 +231,8 @@ export default function ContactsPage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchTags();
-  }, [fetchTags]);
+    fetchLocations();
+  }, [fetchTags, fetchLocations]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -321,7 +339,29 @@ export default function ContactsPage() {
   const allTags = Object.values(tagsMap).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
-  const hasActiveFilters = search.trim().length > 0 || selectedTagIds.length > 0;
+  const hasActiveFilters =
+    search.trim().length > 0 ||
+    selectedTagIds.length > 0 ||
+    !!selectedStateCode ||
+    !!selectedCity;
+  const stateOptions = [
+    ...new Set(
+      locations
+        .map((location) => location.state_code)
+        .filter((value): value is string => !!value)
+    ),
+  ].sort();
+  const cityOptions = [
+    ...new Set(
+      locations
+        .filter(
+          (location) =>
+            !selectedStateCode || location.state_code === selectedStateCode
+        )
+        .map((location) => location.city)
+        .filter((value): value is string => !!value)
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
   function toggleTagFilter(tagId: string) {
     setSelectedTagIds((prev) =>
@@ -458,6 +498,37 @@ export default function ContactsPage() {
               )}
             </PopoverContent>
           </Popover>
+
+          <select
+            value={selectedStateCode}
+            onChange={(event) => {
+              setSelectedStateCode(event.target.value);
+              setSelectedCity('');
+              setPage(0);
+            }}
+            aria-label="Filtrar por UF"
+            className="h-8 min-w-24 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-primary"
+          >
+            <option value="">Todas as UFs</option>
+            {stateOptions.map((state) => (
+              <option key={state} value={state}>{state}</option>
+            ))}
+          </select>
+
+          <select
+            value={selectedCity}
+            onChange={(event) => {
+              setSelectedCity(event.target.value);
+              setPage(0);
+            }}
+            aria-label="Filtrar por cidade"
+            className="h-8 min-w-44 max-w-64 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-primary"
+          >
+            <option value="">Todas as cidades</option>
+            {cityOptions.map((city) => (
+              <option key={city} value={city}>{city}</option>
+            ))}
+          </select>
         </div>
 
         {/* Active tag-filter chips */}
@@ -544,6 +615,8 @@ export default function ContactsPage() {
               <TableHead className="text-muted-foreground">Telefone</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">Email</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">Empresa</TableHead>
+              <TableHead className="text-muted-foreground hidden xl:table-cell">Cidade</TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell">UF</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">Etiquetas</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">Criado em</TableHead>
               <TableHead className="text-muted-foreground w-12" />
@@ -552,7 +625,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={10} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="size-6 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">Carregando contatos...</p>
@@ -561,7 +634,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={10} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
@@ -610,6 +683,12 @@ export default function ContactsPage() {
                   </TableCell>
                   <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
                     {contact.company || <span className="text-muted-foreground">-</span>}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground hidden xl:table-cell text-sm">
+                    {contact.city || <span className="text-muted-foreground">-</span>}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
+                    {contact.state_code || <span className="text-muted-foreground">-</span>}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div className="flex flex-wrap gap-1">
@@ -734,6 +813,7 @@ export default function ContactsPage() {
         onSaved={() => {
           fetchContacts();
           fetchTags();
+          fetchLocations();
         }}
         onViewExisting={(id) => {
           setFormOpen(false);
@@ -753,7 +833,10 @@ export default function ContactsPage() {
       <ImportModal
         open={importOpen}
         onOpenChange={setImportOpen}
-        onImported={fetchContacts}
+        onImported={() => {
+          fetchContacts();
+          fetchLocations();
+        }}
       />
 
       {/* Custom Fields Manager (admin+) */}

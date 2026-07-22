@@ -78,6 +78,26 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         <span className="truncate text-xs text-muted-foreground">{contactLabel}</span>
       </div>
 
+      {!!deal.contact?.tags?.length && (
+        <div className="mt-2 flex min-w-0 flex-wrap gap-1">
+          {deal.contact.tags.slice(0, 2).map((tag) => (
+            <span
+              key={tag.id}
+              className="max-w-[120px] truncate rounded-full px-1.5 py-0.5 text-[9px] font-medium"
+              style={{ backgroundColor: `${tag.color}20`, color: tag.color }}
+              title={tag.name}
+            >
+              {tag.name}
+            </span>
+          ))}
+          {deal.contact.tags.length > 2 && (
+            <span className="rounded-full bg-background/70 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+              +{deal.contact.tags.length - 2}
+            </span>
+          )}
+        </div>
+      )}
+
       <div className="mt-2 flex items-center justify-between">
         <span className="text-sm font-bold text-primary">
           {formatCurrency(deal.value, deal.currency)}

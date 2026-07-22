@@ -24,6 +24,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertTriangle } from 'lucide-react';
+import { BRAZIL_STATES, normalizeCity, normalizeStateCode } from '@/lib/contacts/location';
 
 interface ContactFormProps {
   open: boolean;
@@ -52,6 +53,8 @@ export function ContactForm({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
+  const [city, setCity] = useState('');
+  const [stateCode, setStateCode] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Duplicate-phone detection for NEW contacts. `exact` (same digits)
@@ -73,6 +76,8 @@ export function ContactForm({
       setPhone(contact?.phone ?? '');
       setEmail(contact?.email ?? '');
       setCompany(contact?.company ?? '');
+      setCity(contact?.city ?? '');
+      setStateCode(contact?.state_code ?? '');
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
       setDupMatch(null);
       fetchTags();
@@ -154,6 +159,8 @@ export function ContactForm({
             phone: phone.trim(),
             email: email.trim() || null,
             company: company.trim() || null,
+            city: normalizeCity(city),
+            state_code: normalizeStateCode(stateCode),
             updated_at: new Date().toISOString(),
           })
           .eq('id', contactId);
@@ -168,6 +175,8 @@ export function ContactForm({
             phone: phone.trim(),
             email: email.trim() || null,
             company: company.trim() || null,
+            city: normalizeCity(city),
+            state_code: normalizeStateCode(stateCode),
           })
           .select('id')
           .single();
@@ -322,6 +331,37 @@ export function ContactForm({
               placeholder="Acme Inc."
               className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
             />
+          </div>
+
+          <div className="grid grid-cols-[1fr_100px] gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="cf-city" className="text-muted-foreground">
+                Cidade
+              </Label>
+              <Input
+                id="cf-city"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="Aracaju"
+                className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cf-state" className="text-muted-foreground">
+                UF
+              </Label>
+              <select
+                id="cf-state"
+                value={stateCode}
+                onChange={(e) => setStateCode(e.target.value)}
+                className="h-8 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+              >
+                <option value="">-</option>
+                {BRAZIL_STATES.map((state) => (
+                  <option key={state} value={state}>{state}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="space-y-2">

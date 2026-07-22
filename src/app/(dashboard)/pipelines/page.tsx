@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
-import type { Pipeline, PipelineStage, Deal } from "@/types";
+import type { Pipeline, PipelineStage, Deal, Contact, Tag } from "@/types";
 import { PipelineBoard } from "@/components/pipelines/pipeline-board";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
@@ -120,10 +120,29 @@ export default function PipelinesPage() {
     async (pipelineId: string) => {
       const { data } = await supabase
         .from("deals")
-        .select("*, contact:contacts(*), assignee:profiles!deals_assigned_to_fkey(*)")
+        .select(
+          "*, contact:contacts(*, contact_tags(tags(*))), assignee:profiles!deals_assigned_to_fkey(*)",
+        )
         .eq("pipeline_id", pipelineId)
         .order("created_at", { ascending: false });
-      return (data ?? []) as Deal[];
+      return (data ?? []).map((row) => {
+        const raw = row as unknown as Deal & {
+          contact?: Contact & {
+            contact_tags?: Array<{ tags: Tag | null }>;
+          };
+        };
+        if (!raw.contact) return raw;
+        const { contact_tags, ...contact } = raw.contact;
+        return {
+          ...raw,
+          contact: {
+            ...contact,
+            tags: (contact_tags ?? [])
+              .map((join) => join.tags)
+              .filter((tag): tag is Tag => tag != null),
+          },
+        };
+      });
     },
     [supabase],
   );

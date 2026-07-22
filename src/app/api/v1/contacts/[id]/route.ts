@@ -16,6 +16,7 @@ import {
   resolveAuditUserId,
   ContactError,
 } from '@/lib/api/v1/contacts';
+import { normalizeCity, validateStateCode } from '@/lib/contacts/location';
 
 export async function GET(
   request: Request,
@@ -57,13 +58,25 @@ export async function PATCH(
     // untouched); `null` clears it, a string sets it, and any other
     // type is a 400 rather than a silently-ignored no-op.
     const updates: Record<string, unknown> = {};
-    for (const field of ['name', 'email', 'company'] as const) {
+    for (const field of ['name', 'email', 'company', 'city'] as const) {
       if (!(field in body)) continue;
       const value = body[field];
       if (value === null || typeof value === 'string') {
-        updates[field] = value;
+        updates[field] = field === 'city' ? normalizeCity(value) : value;
       } else {
         return fail('bad_request', `'${field}' must be a string or null`, 400);
+      }
+    }
+
+    if ('state_code' in body) {
+      try {
+        updates.state_code = validateStateCode(body.state_code);
+      } catch (error) {
+        return fail(
+          'bad_request',
+          error instanceof Error ? error.message : 'UF inválida',
+          400
+        );
       }
     }
 

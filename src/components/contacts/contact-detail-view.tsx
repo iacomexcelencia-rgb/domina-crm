@@ -38,7 +38,9 @@ import {
   X,
   DollarSign,
   LayoutTemplate,
+  MapPin,
 } from 'lucide-react';
+import { BRAZIL_STATES, normalizeCity, normalizeStateCode } from '@/lib/contacts/location';
 
 interface ContactDetailViewProps {
   open: boolean;
@@ -71,6 +73,8 @@ export function ContactDetailView({
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editCompany, setEditCompany] = useState('');
+  const [editCity, setEditCity] = useState('');
+  const [editStateCode, setEditStateCode] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
   // Tags tab
@@ -110,6 +114,8 @@ export function ContactDetailView({
       setEditPhone(data.phone);
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
+      setEditCity(data.city ?? '');
+      setEditStateCode(data.state_code ?? '');
     }
     setLoading(false);
   }, [contactId, supabase]);
@@ -208,6 +214,8 @@ export function ContactDetailView({
         phone: editPhone.trim(),
         email: editEmail.trim() || null,
         company: editCompany.trim() || null,
+        city: normalizeCity(editCity),
+        state_code: normalizeStateCode(editStateCode),
         updated_at: new Date().toISOString(),
       })
       .eq('id', contactId);
@@ -433,6 +441,12 @@ export function ContactDetailView({
                         {contact.company}
                       </span>
                     )}
+                    {(contact.city || contact.state_code) && (
+                      <span className="flex items-center gap-1">
+                        <MapPin className="size-3" />
+                        {[contact.city, contact.state_code].filter(Boolean).join(' - ')}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -524,6 +538,29 @@ export function ContactDetailView({
                       onChange={(e) => setEditCompany(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
+                  </div>
+                  <div className="grid grid-cols-[1fr_90px] gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-muted-foreground text-xs">Cidade</Label>
+                      <Input
+                        value={editCity}
+                        onChange={(e) => setEditCity(e.target.value)}
+                        className="bg-muted border-border text-foreground h-8 text-sm"
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-muted-foreground text-xs">UF</Label>
+                      <select
+                        value={editStateCode}
+                        onChange={(e) => setEditStateCode(e.target.value)}
+                        className="h-8 w-full rounded-lg border border-border bg-muted px-2 text-sm text-foreground outline-none focus:border-primary"
+                      >
+                        <option value="">-</option>
+                        {BRAZIL_STATES.map((state) => (
+                          <option key={state} value={state}>{state}</option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                   <Button
                     onClick={saveDetails}

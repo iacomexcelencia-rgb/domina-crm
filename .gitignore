@@ -34,6 +34,7 @@ yarn-error.log*
 .codex-pwa-server*.log
 .mirror-worker*.log
 .mirror-sessions/
+.local-imports/
 .superpowers/
 
 # env files (can opt-in for committing if needed)
