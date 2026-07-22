@@ -281,14 +281,27 @@ async function main() {
     contacts: contactCount ?? 0,
     deals: dealCount ?? 0,
     base_stage_deals: baseStageCount ?? 0,
+    new_deals_in_base: 0,
     imported_tag_links: tagLinkCount,
   };
+
+  for (const batch of chunks(dealsToInsert.map(({ contactId }) => contactId))) {
+    if (!batch.length) continue;
+    const { count, error } = await db
+      .from('deals')
+      .select('id', { count: 'exact', head: true })
+      .eq('pipeline_id', pipeline.id)
+      .eq('stage_id', stage.id)
+      .in('contact_id', batch);
+    if (error) throw new Error(`conferencia de negocios novos: ${error.message}`);
+    final.new_deals_in_base += count ?? 0;
+  }
   console.log(JSON.stringify({ mode: 'complete', ...final }, null, 2));
 
   if (
     final.contacts !== prepared.expected.contacts ||
     final.deals !== prepared.expected.deals ||
-    final.base_stage_deals !== prepared.expected.deals ||
+    final.new_deals_in_base !== dealsToInsert.length ||
     final.imported_tag_links !== prepared.expected.tag_links
   ) {
     throw new Error(`Contagens finais divergentes: ${JSON.stringify(final)}`);

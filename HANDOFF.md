@@ -405,3 +405,15 @@ Meta continua em:
 - O quadro do funil usa colunas fixas e rolagem horizontal visivel no desktop quando houver muitas etapas.
 - Os botoes de status do negocio possuem dimensoes uniformes; o botao de perda foi realinhado.
 - Validacao concluida: `npm run typecheck`, `npm test` (609 testes), `npm run lint` sem erros e `npm run build`.
+
+## 22/07/2026 - Segunda Carga De Bases Da Fabrica De Mentores
+
+- Foram processadas quatro novas origens: `5º EDIÇÃO VENDAS MARÇO 24`, `EASY CONECTE-SE 2024`, `SERGIPE SUMMIT DEZEMBRO 2024` e o relatório consolidado da primeira importação.
+- O telefone normalizado continuou sendo a identidade única. Contatos repetidos não foram duplicados; receberam apenas as novas etiquetas correspondentes.
+- A etapa inicial, que havia sido renomeada para `Carteira de Contados `, foi normalizada para `Base de Contatos`, preservando os 697 negócios que já estavam nela.
+- A simulação encontrou 417 contatos novos e 3 contatos existentes com campos vazios que poderiam ser completados sem sobrescrever dados manuais.
+- Resultado final em produção: 1.114 contatos, 1.114 negócios e 1.114 negócios na etapa `Base de Contatos`.
+- Vínculos auditados das quatro etiquetas: 1.223 no total, sendo 107 da 5ª Edição, 208 do Easy, 211 do Sergipe Summit e 697 da etiqueta da importação anterior.
+- Foram ignorados 43 registros sem telefone e 13 telefones estruturalmente inválidos; ambos ficaram documentados no relatório local da carga.
+- O importador foi ajustado para validar que somente negócios novos entram na etapa inicial, sem exigir que oportunidades eventualmente movimentadas em reexecuções retornem para `Base de Contatos`.
+- Nenhuma planilha, arquivo preparado, relatório com PII ou contato foi versionado no GitHub.
