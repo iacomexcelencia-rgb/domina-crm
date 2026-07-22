@@ -357,6 +357,38 @@ export interface PipelineStage {
 
 export type DealStatus = 'open' | 'won' | 'lost';
 
+export type DealOutcomeType = 'qualification' | 'disqualification';
+
+export interface DealOutcomeCriterion {
+  id: string;
+  account_id: string;
+  outcome_type: DealOutcomeType;
+  name: string;
+  description?: string | null;
+  is_active: boolean;
+  is_default: boolean;
+  position: number;
+  created_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface DealOutcomeEvent {
+  id: string;
+  account_id: string;
+  deal_id: string;
+  contact_id?: string | null;
+  criterion_id?: string | null;
+  outcome_type: DealOutcomeType;
+  previous_stage_id?: string | null;
+  target_stage_id?: string | null;
+  actor_user_id?: string | null;
+  created_at: string;
+  criterion?: Pick<DealOutcomeCriterion, 'id' | 'name'> | null;
+  deal?: Pick<Deal, 'id' | 'title'> | null;
+  contact?: Pick<Contact, 'id' | 'name' | 'phone'> | null;
+}
+
 export interface Deal {
   id: string;
   user_id: string;
@@ -375,6 +407,11 @@ export interface Deal {
   notes?: string;
   expected_close_date?: string;
   status?: DealStatus;
+  qualification_criterion_id?: string | null;
+  disqualification_criterion_id?: string | null;
+  qualified_at?: string | null;
+  disqualified_at?: string | null;
+  stage_before_disqualification_id?: string | null;
   created_at: string;
   updated_at?: string;
   contact?: Contact;

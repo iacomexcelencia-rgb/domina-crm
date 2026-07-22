@@ -7,6 +7,8 @@ import { PipelineBoard } from "@/components/pipelines/pipeline-board";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
 import { PipelineAnalytics } from "@/components/pipelines/pipeline-analytics";
+import { OutcomeCriteriaManager } from "@/components/pipelines/outcome-criteria-manager";
+import { LeadQualityReportDialog } from "@/components/pipelines/lead-quality-report-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,7 +26,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { GitBranch, Plus, ChevronDown, Settings } from "lucide-react";
+import {
+  BarChart3,
+  ClipboardList,
+  GitBranch,
+  Plus,
+  ChevronDown,
+  Settings,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useCan } from "@/hooks/use-can";
 import { useAuth } from "@/hooks/use-auth";
@@ -42,6 +51,7 @@ const SPEC_DEFAULT_STAGES = [
   { name: "Proposta enviada", color: "#f97316", position: 2 }, // orange
   { name: "Negociação", color: "#8b5cf6", position: 3 }, // purple
   { name: "Ganho", color: "#22c55e", position: 4 }, // green
+  { name: "Desqualificados", color: "#ef4444", position: 5 }, // red
 ];
 
 const LEGACY_PIPELINE_NAME_PT: Record<string, string> = {
@@ -54,7 +64,7 @@ const LEGACY_STAGE_NAME_PT: Record<string, string> = {
   "Proposal Sent": "Proposta enviada",
   Negotiation: "Negociação",
   Won: "Ganho",
-  Lost: "Perdido",
+  Lost: "Desqualificados",
 };
 
 function localizePipelineName<T extends { name: string }>(item: T): T {
@@ -82,6 +92,8 @@ export default function PipelinesPage() {
   const [newPipelineName, setNewPipelineName] = useState("");
   const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [criteriaOpen, setCriteriaOpen] = useState(false);
+  const [qualityReportOpen, setQualityReportOpen] = useState(false);
 
   // Deal form state is lifted here so both the top-bar "Add Deal" and
   // the per-column "+" trigger the same Sheet.
@@ -215,7 +227,6 @@ export default function PipelinesPage() {
     if (!selectedPipelineId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setStages([]);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setDeals([]);
       return;
     }
@@ -404,7 +415,26 @@ export default function PipelinesPage() {
           </DropdownMenu>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setQualityReportOpen(true)}
+            disabled={!selectedPipelineId}
+            className="border-border bg-card text-foreground hover:bg-muted"
+          >
+            <BarChart3 className="mr-1 h-4 w-4" />
+            Qualidade dos leads
+          </Button>
+          {canEditSettings && (
+            <Button
+              variant="outline"
+              onClick={() => setCriteriaOpen(true)}
+              className="border-border bg-card text-foreground hover:bg-muted"
+            >
+              <ClipboardList className="mr-1 h-4 w-4" />
+              Critérios
+            </Button>
+          )}
           <GatedButton
             variant="outline"
             canAct={canEditSettings}
@@ -526,6 +556,18 @@ export default function PipelinesPage() {
         stages={stages}
         defaultStageId={defaultStageId}
         onSaved={refreshDeals}
+      />
+
+      <OutcomeCriteriaManager
+        open={criteriaOpen}
+        onOpenChange={setCriteriaOpen}
+      />
+
+      <LeadQualityReportDialog
+        open={qualityReportOpen}
+        onOpenChange={setQualityReportOpen}
+        pipelineId={selectedPipelineId}
+        canConfigure={canEditSettings}
       />
     </div>
   );

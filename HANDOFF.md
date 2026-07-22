@@ -390,3 +390,18 @@ Meta continua em:
 6. Ajustar normalizadores com base nos payloads reais recebidos.
 7. Decidir onde hospedar o worker persistente em producao.
 8. Depois de validar localmente, publicar no GitHub/Vercel pelo fluxo habitual.
+
+## 22/07/2026 - Criterios De Qualidade Dos Leads
+
+- O funil agora trata qualificacao e desqualificacao como eventos auditaveis, com criterio obrigatorio selecionado em lista suspensa.
+- `Marcar como perdido` move automaticamente o negocio para a etapa `Desqualificados`, mantem o status `lost` e preserva o card visivel no funil.
+- `Qualificar` move o negocio para a etapa `Qualificado`, mantendo o status aberto para continuidade comercial.
+- Ao reabrir um negocio perdido, o sistema restaura a etapa anterior sempre que ela estiver registrada.
+- Administradores da conta podem criar, ativar e desativar criterios em `Funis > Criterios`. Criterios padrao foram criados para todas as contas existentes e tambem serao criados para contas novas.
+- `Funis > Qualidade dos leads` apresenta totais e distribuicao por criterio, permite escolher periodo e exportar CSV.
+- O relatorio diario usa o dia anterior no fuso `America/Fortaleza` e esta agendado para 08:00 pelo Vercel Cron em `/api/reports/lead-quality/cron`.
+- A migration `20260722180000_deal_outcome_criteria.sql` foi aplicada e auditada no Supabase de producao.
+- O segredo `CRON_SECRET` foi configurado na Vercel. Para ativar a entrega diaria por e-mail ainda e necessario configurar `RESEND_API_KEY` e `LEAD_QUALITY_FROM_EMAIL` com um remetente validado no Resend e habilitar os destinatarios no modal do relatorio.
+- O quadro do funil usa colunas fixas e rolagem horizontal visivel no desktop quando houver muitas etapas.
+- Os botoes de status do negocio possuem dimensoes uniformes; o botao de perda foi realinhado.
+- Validacao concluida: `npm run typecheck`, `npm test` (609 testes), `npm run lint` sem erros e `npm run build`.

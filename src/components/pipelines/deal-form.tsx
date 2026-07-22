@@ -9,6 +9,7 @@ import type {
   Contact,
   Conversation,
   Deal,
+  DealOutcomeType,
   DealStatus,
   PipelineStage,
   Profile,
@@ -26,6 +27,8 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Check,
   X,
+  Target,
+  RotateCcw,
   Trash2,
   MessageSquare,
   DollarSign,
@@ -37,6 +40,7 @@ import {
   normalizeCity,
   normalizeStateCode,
 } from "@/lib/contacts/location";
+import { DealOutcomeDialog } from "@/components/pipelines/deal-outcome-dialog";
 
 interface DealFormProps {
   open: boolean;
@@ -78,6 +82,8 @@ export function DealForm({
 
   const [saving, setSaving] = useState(false);
   const [statusAction, setStatusAction] = useState<DealStatus | null>(null);
+  const [outcomeAction, setOutcomeAction] =
+    useState<DealOutcomeType | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -248,17 +254,17 @@ export function DealForm({
   async function handleStatusChange(status: DealStatus) {
     if (!deal) return;
     setStatusAction(status);
-    const { error } = await supabase
-      .from("deals")
-      .update({ status })
-      .eq("id", deal.id);
+    const { error } =
+      status === "open"
+        ? await supabase.rpc("reopen_deal", { p_deal_id: deal.id })
+        : await supabase.from("deals").update({ status }).eq("id", deal.id);
     setStatusAction(null);
     if (error) {
-      toast.error("Failed to update deal status");
+      toast.error("Não foi possível atualizar o status do negócio");
       return;
     }
     toast.success(
-      status === "won" ? "Marked as won" : status === "lost" ? "Marked as lost" : "Deal reopened",
+      status === "won" ? "Negócio marcado como ganho" : "Negócio reaberto",
     );
     onOpenChange(false);
     onSaved();
@@ -448,12 +454,22 @@ export function DealForm({
                 <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   Status
                 </p>
-                <div className="flex gap-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setOutcomeAction("qualification")}
+                    disabled={!!statusAction}
+                    className="min-h-10 w-full"
+                  >
+                    <Target className="h-4 w-4" />
+                    Qualificar
+                  </Button>
                   <Button
                     type="button"
                     onClick={() => handleStatusChange("won")}
                     disabled={!!statusAction || deal.status === "won"}
-                    className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    className="min-h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                   >
                     {statusAction === "won" ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -466,18 +482,13 @@ export function DealForm({
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => handleStatusChange("lost")}
+                    onClick={() => setOutcomeAction("disqualification")}
                     disabled={!!statusAction || deal.status === "lost"}
-                    className="flex-1 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                    variant="destructive"
+                    className="min-h-10 w-full disabled:opacity-50"
                   >
-                    {statusAction === "lost" ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <>
-                        <X className="mr-1 h-4 w-4" />
-                        Marcar como perdido
-                      </>
-                    )}
+                    <X className="h-4 w-4" />
+                    Marcar perdido
                   </Button>
                 </div>
                 {deal.status && deal.status !== "open" && (
@@ -488,6 +499,11 @@ export function DealForm({
                     disabled={!!statusAction}
                     className="w-full text-muted-foreground hover:text-foreground"
                   >
+                    {statusAction === "open" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <RotateCcw className="h-4 w-4" />
+                    )}
                     Reabrir negócio
                   </Button>
                 )}
@@ -548,6 +564,22 @@ export function DealForm({
               ))}
           </div>
         </div>
+
+        {deal && outcomeAction && (
+          <DealOutcomeDialog
+            open
+            onOpenChange={(nextOpen) => {
+              if (!nextOpen) setOutcomeAction(null);
+            }}
+            deal={deal}
+            outcomeType={outcomeAction}
+            onSaved={() => {
+              setOutcomeAction(null);
+              onOpenChange(false);
+              onSaved();
+            }}
+          />
+        )}
       </SheetContent>
     </Sheet>
   );
