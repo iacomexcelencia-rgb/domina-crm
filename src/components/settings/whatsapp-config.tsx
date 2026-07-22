@@ -27,6 +27,14 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { SettingsPanelHead } from './settings-panel-head'
 
@@ -59,10 +67,31 @@ interface ProviderConfigResponse {
   provider_webhook_url?: string | null
   provider_qr_code?: string | null
   provider_qr_updated_at?: string | null
+  provider_qr_expires_at?: string | null
+  provider_desired_state?: 'connected' | 'disconnected'
+  provider_session_generation?: number
+  provider_connection_started_at?: string | null
+  provider_worker_heartbeat_at?: string | null
   provider_last_error?: string | null
   has_provider_api_key?: boolean
   has_provider_instance_token?: boolean
   has_provider_client_token?: boolean
+}
+
+interface MirrorStatusResponse {
+  configured: boolean
+  provider: 'baileys'
+  provider_mode: 'mirror'
+  provider_status: ProviderStatus
+  qr_code: string | null
+  qr_updated_at: string | null
+  qr_expires_at: string | null
+  phone: string | null
+  last_error: string | null
+  worker_online: boolean
+  worker_heartbeat_at: string | null
+  connection_started_at: string | null
+  session_generation: number
 }
 
 const MASKED_TOKEN = '••••••••••••••••'
@@ -116,6 +145,8 @@ export function WhatsAppConfig() {
   const [busy, setBusy] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<Provider>('meta')
   const [config, setConfig] = useState<ProviderConfigResponse | null>(null)
+  const [mirrorDialogOpen, setMirrorDialogOpen] = useState(false)
+  const [mirrorStatus, setMirrorStatus] = useState<MirrorStatusResponse | null>(null)
 
   const [metaForm, setMetaForm] = useState({
     phoneNumberId: '',
@@ -147,8 +178,8 @@ export function WhatsAppConfig() {
     return `${window.location.origin}/api/whatsapp/webhook`
   }, [])
 
-  const loadConfig = useCallback(async () => {
-    setLoading(true)
+  const loadConfig = useCallback(async (showInitialLoader = false) => {
+    if (showInitialLoader) setLoading(true)
     try {
       const res = await fetch('/api/whatsapp/providers', { method: 'GET' })
       const data = (await res.json()) as ProviderConfigResponse
@@ -191,13 +222,73 @@ export function WhatsAppConfig() {
       console.error('[whatsapp-config] load failed:', error)
       toast.error('Não foi possível carregar a configuração do WhatsApp.')
     } finally {
-      setLoading(false)
+      if (showInitialLoader) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    loadConfig()
+    loadConfig(true)
   }, [loadConfig])
+
+  const applyMirrorStatus = useCallback((data: MirrorStatusResponse) => {
+    setMirrorStatus(data)
+    setConfig((previous) => ({
+      ...(previous || {
+        configured: data.configured,
+        provider: 'baileys' as const,
+      }),
+      configured: data.configured,
+      provider: 'baileys',
+      provider_mode: 'mirror',
+      provider_status: data.provider_status,
+      provider_qr_code: data.qr_code,
+      provider_qr_updated_at: data.qr_updated_at,
+      provider_qr_expires_at: data.qr_expires_at,
+      provider_phone: data.phone,
+      provider_last_error: data.last_error,
+      provider_worker_heartbeat_at: data.worker_heartbeat_at,
+      provider_connection_started_at: data.connection_started_at,
+      provider_session_generation: data.session_generation,
+    }))
+  }, [])
+
+  const fetchMirrorStatus = useCallback(async () => {
+    const response = await fetch('/api/whatsapp/mirror/status', {
+      method: 'GET',
+      cache: 'no-store',
+    })
+    const data = (await response.json()) as MirrorStatusResponse & { error?: string }
+    if (!response.ok) throw new Error(data.error || 'Falha ao consultar o espelhamento.')
+    applyMirrorStatus(data)
+    return data
+  }, [applyMirrorStatus])
+
+  useEffect(() => {
+    if (!mirrorDialogOpen) return
+
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const poll = async () => {
+      try {
+        const data = await fetchMirrorStatus()
+        if (cancelled) return
+        if (data.provider_status === 'connected' || data.provider_status === 'error') return
+      } catch (error) {
+        if (!cancelled) {
+          toast.error(error instanceof Error ? error.message : 'Falha ao consultar o QR Code.')
+        }
+        return
+      }
+      timer = setTimeout(poll, 2000)
+    }
+
+    void poll()
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+  }, [fetchMirrorStatus, mirrorDialogOpen])
 
   async function saveMeta() {
     if (!metaForm.phoneNumberId.trim()) {
@@ -387,6 +478,72 @@ export function WhatsAppConfig() {
     } finally {
       setBusy(null)
     }
+  }
+
+  async function connectMirror(replace = false) {
+    setBusy('baileys-connect')
+    setMirrorDialogOpen(true)
+    setMirrorStatus((previous) =>
+      previous
+        ? { ...previous, provider_status: 'connecting', qr_code: null, last_error: null }
+        : null,
+    )
+
+    try {
+      const response = await fetch('/api/whatsapp/mirror/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ replace }),
+      })
+      const data = (await response.json()) as MirrorStatusResponse & { error?: string }
+      if (!response.ok) throw new Error(data.error || 'Falha ao iniciar o espelhamento.')
+      applyMirrorStatus(data)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Falha ao iniciar o espelhamento.'
+      setMirrorStatus((previous) =>
+        previous
+          ? { ...previous, provider_status: 'error', last_error: message }
+          : {
+              configured: false,
+              provider: 'baileys',
+              provider_mode: 'mirror',
+              provider_status: 'error',
+              qr_code: null,
+              qr_updated_at: null,
+              qr_expires_at: null,
+              phone: null,
+              last_error: message,
+              worker_online: false,
+              worker_heartbeat_at: null,
+              connection_started_at: null,
+              session_generation: 0,
+            },
+      )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function disconnectMirror() {
+    if (!confirm('Desconectar este WhatsApp do DOMINA Mirror?')) return
+    setBusy('baileys-disconnect')
+    try {
+      const response = await fetch('/api/whatsapp/mirror/disconnect', { method: 'POST' })
+      const data = (await response.json()) as MirrorStatusResponse & { error?: string }
+      if (!response.ok) throw new Error(data.error || 'Falha ao desconectar o espelhamento.')
+      applyMirrorStatus(data)
+      setMirrorDialogOpen(false)
+      toast.success('WhatsApp desconectado do DOMINA Mirror.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Falha ao desconectar.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function replaceMirror() {
+    if (!confirm('Trocar o WhatsApp conectado? A sessão atual será encerrada.')) return
+    await connectMirror(true)
   }
 
   function copy(text: string, label: string) {
@@ -661,16 +818,28 @@ export function WhatsAppConfig() {
         </TabsContent>
 
         <TabsContent value="baileys">
-          <BaileysMirrorPanel
+          <SimplifiedBaileysMirrorPanel
             config={config}
             busy={busy}
-            onSave={() => handleSaveQr('baileys')}
-            onConnect={() => connectQr('baileys')}
-            onStatus={refreshStatus}
-            onDisconnect={disconnectQr}
+            onConnect={() => void connectMirror(false)}
+            onContinue={() => {
+              setMirrorDialogOpen(true)
+              void fetchMirrorStatus()
+            }}
+            onReplace={() => void replaceMirror()}
+            onDisconnect={() => void disconnectMirror()}
           />
         </TabsContent>
       </Tabs>
+
+      <MirrorConnectDialog
+        open={mirrorDialogOpen}
+        status={mirrorStatus}
+        busy={busy === 'baileys-connect'}
+        onOpenChange={setMirrorDialogOpen}
+        onRetry={() => void connectMirror(true)}
+        onDisconnect={() => void disconnectMirror()}
+      />
     </section>
   )
 }
@@ -715,7 +884,7 @@ function StatusHint({
   )
 }
 
-function BaileysMirrorPanel({
+function LegacyBaileysMirrorPanel({
   config,
   busy,
   onSave,
@@ -848,6 +1017,219 @@ function BaileysMirrorPanel({
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+void LegacyBaileysMirrorPanel
+
+function SimplifiedBaileysMirrorPanel({
+  config,
+  busy,
+  onConnect,
+  onContinue,
+  onReplace,
+  onDisconnect,
+}: {
+  config: ProviderConfigResponse | null
+  busy: string | null
+  onConnect: () => void
+  onContinue: () => void
+  onReplace: () => void
+  onDisconnect: () => void
+}) {
+  const isActive = config?.provider === 'baileys'
+  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
+  const connected = status === 'connected'
+  const connecting = status === 'connecting' || status === 'qr_pending'
+
+  return (
+    <Card className="max-w-3xl">
+      <CardHeader>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle>DOMINA Mirror</CardTitle>
+            <CardDescription>
+              Leia e organize no CRM as conversas do seu WhatsApp, sem API externa.
+            </CardDescription>
+          </div>
+          <Badge variant="outline" className={statusTone(status)}>
+            {statusLabel(status)}
+          </Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {connected ? (
+          <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-950">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-100">
+              <CheckCircle2 className="size-5 text-emerald-700" />
+            </span>
+            <div>
+              <p className="font-medium">WhatsApp conectado</p>
+              <p className="text-sm text-emerald-800">
+                {config?.provider_phone || 'As novas conversas já serão espelhadas no DOMINA.'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="flex gap-3 rounded-lg border bg-muted/40 p-4">
+            <Smartphone className="mt-0.5 size-5 shrink-0 text-primary" />
+            <div className="space-y-1 text-sm">
+              <p className="font-medium text-foreground">Conexão rápida por QR Code</p>
+              <p className="text-muted-foreground">
+                As mensagens aparecem no DOMINA, e você continua respondendo pelo celular.
+                O espelhamento é somente leitura e usa uma conexão não oficial do WhatsApp Web.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {status === 'error' && config?.provider_last_error && (
+          <Alert className="border-red-300 bg-red-50 text-red-950">
+            <AlertTriangle className="size-4" />
+            <AlertTitle>Não foi possível conectar</AlertTitle>
+            <AlertDescription>{config.provider_last_error}</AlertDescription>
+          </Alert>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {!connected && !connecting && (
+            <Button onClick={onConnect} disabled={busy === 'baileys-connect'}>
+              {busy === 'baileys-connect' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <QrCode className="size-4" />
+              )}
+              Conectar WhatsApp
+            </Button>
+          )}
+          {connecting && (
+            <Button onClick={onContinue}>
+              <QrCode className="size-4" />
+              Continuar conexão
+            </Button>
+          )}
+          {connected && (
+            <Button variant="outline" onClick={onReplace} disabled={busy === 'baileys-connect'}>
+              <RotateCcw className="size-4" />
+              Trocar WhatsApp
+            </Button>
+          )}
+          {isActive && status !== 'not_configured' && status !== 'disconnected' && (
+            <Button
+              variant="outline"
+              onClick={onDisconnect}
+              disabled={busy === 'baileys-disconnect'}
+            >
+              {busy === 'baileys-disconnect' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <XCircle className="size-4" />
+              )}
+              Desconectar
+            </Button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function MirrorConnectDialog({
+  open,
+  status,
+  busy,
+  onOpenChange,
+  onRetry,
+  onDisconnect,
+}: {
+  open: boolean
+  status: MirrorStatusResponse | null
+  busy: boolean
+  onOpenChange: (open: boolean) => void
+  onRetry: () => void
+  onDisconnect: () => void
+}) {
+  const connected = status?.provider_status === 'connected'
+  const failed = status?.provider_status === 'error'
+  const qrCode = status?.qr_code
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {connected ? 'WhatsApp conectado' : failed ? 'Conexão não concluída' : 'Conectar WhatsApp'}
+          </DialogTitle>
+          <DialogDescription>
+            {connected
+              ? 'O DOMINA Mirror já está acompanhando as novas conversas.'
+              : failed
+                ? 'Confira a mensagem abaixo e tente novamente.'
+                : 'Escaneie o QR Code pelo WhatsApp do celular.'}
+          </DialogDescription>
+        </DialogHeader>
+
+        {connected ? (
+          <div className="flex flex-col items-center gap-3 py-6 text-center">
+            <span className="flex size-16 items-center justify-center rounded-full bg-emerald-100">
+              <CheckCircle2 className="size-8 text-emerald-700" />
+            </span>
+            <div>
+              <p className="font-medium">Conexão realizada com sucesso</p>
+              {status?.phone && <p className="text-sm text-muted-foreground">{status.phone}</p>}
+            </div>
+          </div>
+        ) : failed ? (
+          <Alert className="border-red-300 bg-red-50 text-red-950">
+            <AlertTriangle className="size-4" />
+            <AlertTitle>Não foi possível gerar ou ler o QR Code</AlertTitle>
+            <AlertDescription>
+              {status?.last_error || 'O worker do DOMINA Mirror não respondeu a tempo.'}
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <div className="space-y-4">
+            <div className="flex min-h-72 items-center justify-center rounded-lg border bg-white p-4">
+              {qrCode ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={qrCode}
+                  alt="QR Code para conectar o WhatsApp"
+                  className="aspect-square w-full max-w-64 object-contain"
+                />
+              ) : (
+                <div className="flex flex-col items-center gap-3 text-center text-sm text-muted-foreground">
+                  <Loader2 className="size-8 animate-spin text-primary" />
+                  <div>
+                    <p className="font-medium text-foreground">Preparando seu QR Code</p>
+                    <p>Isso normalmente leva poucos segundos.</p>
+                  </div>
+                </div>
+              )}
+            </div>
+            <ol className="grid gap-2 text-sm text-muted-foreground">
+              <li><strong className="text-foreground">1.</strong> Abra o WhatsApp no celular.</li>
+              <li><strong className="text-foreground">2.</strong> Toque em Aparelhos conectados.</li>
+              <li><strong className="text-foreground">3.</strong> Escolha Conectar um aparelho.</li>
+              <li><strong className="text-foreground">4.</strong> Aponte a câmera para este QR Code.</li>
+            </ol>
+          </div>
+        )}
+
+        <DialogFooter className="gap-2 sm:justify-between">
+          {!connected && status?.configured && (
+            <Button variant="ghost" onClick={onDisconnect}>Cancelar conexão</Button>
+          )}
+          {failed && (
+            <Button onClick={onRetry} disabled={busy}>
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              Tentar novamente
+            </Button>
+          )}
+          {connected && <Button onClick={() => onOpenChange(false)}>Concluir</Button>}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

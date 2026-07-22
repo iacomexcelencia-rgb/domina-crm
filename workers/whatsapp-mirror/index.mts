@@ -1,106 +1,326 @@
-import path from 'node:path'
-import process from 'node:process'
-import { fileURLToPath } from 'node:url'
-import nextEnv from '@next/env'
-import { createClient } from '@supabase/supabase-js'
+import { rm } from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import nextEnv from '@next/env';
+import { createClient } from '@supabase/supabase-js';
 import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
+  type ConnectionState,
   type WAMessage,
-} from '@whiskeysockets/baileys'
-import P from 'pino'
-import QRCode from 'qrcode'
-import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity'
+} from '@whiskeysockets/baileys';
+import P from 'pino';
+import QRCode from 'qrcode';
+import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity';
 
 type MirrorConfig = {
-  id: string
-  account_id: string
-  user_id: string
-  provider_status: string
-}
+  id: string;
+  account_id: string;
+  user_id: string;
+  provider_status: string;
+  provider_desired_state: 'connected' | 'disconnected';
+  provider_session_generation: number | string;
+  provider_session_clear_requested: boolean;
+  provider_connection_started_at: string | null;
+};
 
 type MirrorSession = {
-  accountId: string
-  configId: string
-  socket: ReturnType<typeof makeWASocket>
-  reconnecting: boolean
-}
+  accountId: string;
+  configId: string;
+  generation: number;
+  socket: ReturnType<typeof makeWASocket>;
+  connected: boolean;
+  hadRegisteredCredentials: boolean;
+  stopped: boolean;
+  qrRevision: number;
+  connectionStartedAtMs: number;
+  connectionUpdateQueue: Promise<void>;
+  connectionTimeout: ReturnType<typeof setTimeout> | null;
+  qrExpiryTimeout: ReturnType<typeof setTimeout> | null;
+};
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const repoRoot = path.resolve(__dirname, '..', '..')
+type StopMode = 'restart' | 'logout';
 
-nextEnv.loadEnvConfig(repoRoot, process.env.NODE_ENV !== 'production')
+const QR_TTL_MS = 60_000;
+const CONNECTION_TIMEOUT_MS = 90_000;
+const SOCKET_STOP_TIMEOUT_MS = 10_000;
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, '..', '..');
+
+nextEnv.loadEnvConfig(repoRoot, process.env.NODE_ENV !== 'production');
 
 const sessionRoot =
   process.env.MIRROR_SESSION_STORAGE_PATH ||
-  path.join(repoRoot, '.mirror-sessions')
-const pollMs = Number(process.env.MIRROR_POLL_INTERVAL_MS || 5000)
+  path.join(repoRoot, '.mirror-sessions');
+const pollMs = Number(process.env.MIRROR_POLL_INTERVAL_MS || 5000);
 const appUrl =
   process.env.MIRROR_APP_URL ||
   process.env.NEXT_PUBLIC_APP_URL ||
-  'http://localhost:3002'
-const workerSecret = process.env.MIRROR_WORKER_SECRET
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+  'http://localhost:3002';
+const workerSecret = process.env.MIRROR_WORKER_SECRET;
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!supabaseUrl || !serviceRoleKey) {
   throw new Error(
-    'Configure NEXT_PUBLIC_SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY para o DOMINA Mirror.',
-  )
+    'Configure NEXT_PUBLIC_SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY para o DOMINA Mirror.'
+  );
 }
 
 if (!workerSecret) {
-  throw new Error('Configure MIRROR_WORKER_SECRET para proteger o worker.')
+  throw new Error('Configure MIRROR_WORKER_SECRET para proteger o worker.');
 }
 
-const supabase = createClient(supabaseUrl, serviceRoleKey)
-const sessions = new Map<string, MirrorSession>()
-const logger = P({ level: process.env.MIRROR_LOG_LEVEL || 'info' })
+const supabase = createClient(supabaseUrl, serviceRoleKey);
+const sessions = new Map<string, MirrorSession>();
+const logger = P({ level: process.env.MIRROR_LOG_LEVEL || 'info' });
+let shuttingDown = false;
+let latestVersionPromise: ReturnType<typeof fetchLatestBaileysVersion> | null =
+  null;
 
-function statusAllowsSession(status: string) {
-  return status === 'connecting' || status === 'qr_pending' || status === 'connected'
+function generationOf(config: MirrorConfig) {
+  return Number(config.provider_session_generation || 0);
 }
 
 async function updateConfig(
   configId: string,
+  generation: number,
   values: Record<string, unknown>,
+  options: { touchUpdatedAt?: boolean } = {}
 ) {
-  const { error } = await supabase
+  const payload = { ...values } as Record<string, unknown>;
+  if (options.touchUpdatedAt !== false) {
+    payload.provider_updated_at = new Date().toISOString();
+    payload.updated_at = new Date().toISOString();
+  }
+
+  const { data, error } = await supabase
     .from('whatsapp_config')
-    .update({
-      ...values,
-      provider_updated_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
+    .update(payload)
     .eq('id', configId)
+    .eq('provider_session_generation', generation)
+    .select('id')
+    .maybeSingle();
 
   if (error) {
-    logger.error({ error: error.message, configId }, 'failed to update config')
+    throw new Error(
+      `Falha ao atualizar a configuracao ${configId}: ${error.message}`
+    );
   }
+
+  return Boolean(data);
 }
 
 async function fetchMirrorConfigs(): Promise<MirrorConfig[]> {
   const { data, error } = await supabase
     .from('whatsapp_config')
-    .select('id, account_id, user_id, provider_status')
-    .eq('provider', 'baileys')
+    .select(
+      'id, account_id, user_id, provider_status, provider_desired_state, provider_session_generation, provider_session_clear_requested, provider_connection_started_at'
+    )
+    .eq('provider', 'baileys');
 
   if (error) {
-    logger.error({ error: error.message }, 'failed to load mirror configs')
-    return []
+    throw new Error(`Falha ao carregar configuracoes Mirror: ${error.message}`);
   }
 
-  return (data || []) as MirrorConfig[]
+  return (data || []) as MirrorConfig[];
+}
+
+function accountSessionPath(accountId: string) {
+  const root = path.resolve(sessionRoot);
+  const target = path.resolve(root, accountId);
+  if (!target.startsWith(`${root}${path.sep}`)) {
+    throw new Error(
+      'Identificador de conta invalido para o armazenamento Mirror.'
+    );
+  }
+  return target;
+}
+
+async function clearAuthState(accountId: string) {
+  await rm(accountSessionPath(accountId), { recursive: true, force: true });
+}
+
+async function getLatestBaileysVersion() {
+  if (!latestVersionPromise) {
+    latestVersionPromise = fetchLatestBaileysVersion().catch((error) => {
+      latestVersionPromise = null;
+      throw error;
+    });
+  }
+  const { version } = await latestVersionPromise;
+  return version;
+}
+
+function isCurrentSession(session: MirrorSession) {
+  return !session.stopped && sessions.get(session.accountId) === session;
+}
+
+function cancelSessionTimers(session: MirrorSession) {
+  if (session.connectionTimeout) clearTimeout(session.connectionTimeout);
+  if (session.qrExpiryTimeout) clearTimeout(session.qrExpiryTimeout);
+  session.connectionTimeout = null;
+  session.qrExpiryTimeout = null;
+}
+
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  timeoutMessage: string
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function stopRuntimeSession(
+  session: MirrorSession,
+  mode: StopMode,
+  clearAuth: boolean
+) {
+  if (session.stopped) {
+    const current = sessions.get(session.accountId);
+    if (clearAuth && (!current || current === session)) {
+      await clearAuthState(session.accountId);
+    }
+    return;
+  }
+
+  session.stopped = true;
+  cancelSessionTimers(session);
+  if (sessions.get(session.accountId) === session) {
+    sessions.delete(session.accountId);
+  }
+
+  try {
+    if (mode === 'logout') {
+      await withTimeout(
+        session.socket.logout('DOMINA Mirror desconectado pelo usuario.'),
+        SOCKET_STOP_TIMEOUT_MS,
+        'Tempo limite ao encerrar socket WhatsApp.'
+      );
+    } else {
+      await withTimeout(
+        session.socket.end(new Error('DOMINA Mirror reiniciando sessao.')),
+        SOCKET_STOP_TIMEOUT_MS,
+        'Tempo limite ao encerrar socket WhatsApp.'
+      );
+    }
+  } catch (error) {
+    logger.warn(
+      { error, accountId: session.accountId, mode },
+      'socket stop did not finish cleanly'
+    );
+    if (mode === 'logout') {
+      await session.socket.end(undefined).catch(() => undefined);
+    }
+  }
+
+  if (clearAuth) await clearAuthState(session.accountId);
+}
+
+function connectionStartedAt(config: MirrorConfig) {
+  const parsed = config.provider_connection_started_at
+    ? Date.parse(config.provider_connection_started_at)
+    : Number.NaN;
+  return Number.isFinite(parsed) ? parsed : Date.now();
+}
+
+async function expireQr(session: MirrorSession, qrRevision: number) {
+  if (!isCurrentSession(session) || session.qrRevision !== qrRevision) return;
+  session.qrExpiryTimeout = null;
+  const accepted = await updateConfig(session.configId, session.generation, {
+    provider_status: 'connecting',
+    provider_qr_code: null,
+    provider_qr_updated_at: null,
+    provider_qr_expires_at: null,
+    provider_worker_heartbeat_at: new Date().toISOString(),
+  });
+  if (!accepted) await stopRuntimeSession(session, 'restart', false);
+}
+
+async function handleConnectionTimeout(session: MirrorSession) {
+  if (!isCurrentSession(session) || session.connected) return;
+
+  const clearPartialAuth = !session.hadRegisteredCredentials;
+  await stopRuntimeSession(session, 'restart', clearPartialAuth);
+  await updateConfig(session.configId, session.generation, {
+    provider_status: 'error',
+    provider_qr_code: null,
+    provider_qr_updated_at: null,
+    provider_qr_expires_at: null,
+    provider_last_error:
+      'O QR Code nao foi conectado em 90 segundos. Clique em conectar para tentar novamente.',
+    provider_worker_heartbeat_at: new Date().toISOString(),
+    status: 'disconnected',
+    connected_at: null,
+  });
 }
 
 async function startSession(config: MirrorConfig) {
-  if (sessions.has(config.account_id)) return
+  const generation = generationOf(config);
+  const existing = sessions.get(config.account_id);
+  if (existing?.generation === generation && isCurrentSession(existing)) return;
 
-  const accountSessionPath = path.join(sessionRoot, config.account_id)
+  const startedAt =
+    config.provider_status === 'connected'
+      ? Date.now()
+      : connectionStartedAt(config);
+  const startedAtIso = new Date(startedAt).toISOString();
+
+  const accepted = await updateConfig(config.id, generation, {
+    provider_status: 'connecting',
+    provider_connection_started_at: startedAtIso,
+    provider_worker_heartbeat_at: new Date().toISOString(),
+    provider_qr_code: null,
+    provider_qr_updated_at: null,
+    provider_qr_expires_at: null,
+    provider_last_error: null,
+    status: 'disconnected',
+    connected_at: null,
+    provider_mode: 'mirror',
+  });
+  if (!accepted || shuttingDown) return;
+
+  const authPath = accountSessionPath(config.account_id);
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
-  const { state, saveCreds } = await useMultiFileAuthState(accountSessionPath)
-  const { version } = await fetchLatestBaileysVersion()
+  let authState = await useMultiFileAuthState(authPath);
+  if (
+    !authState.state.creds.registered &&
+    config.provider_status !== 'connected'
+  ) {
+    await clearAuthState(config.account_id);
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
+    authState = await useMultiFileAuthState(authPath);
+  }
+  const { state, saveCreds } = authState;
+  let version: Awaited<ReturnType<typeof getLatestBaileysVersion>>;
+  try {
+    const remainingStartupMs = Math.max(
+      1,
+      startedAt + CONNECTION_TIMEOUT_MS - Date.now()
+    );
+    version = await withTimeout(
+      getLatestBaileysVersion(),
+      remainingStartupMs,
+      'O DOMINA Mirror nao conseguiu iniciar a conexao em 90 segundos.'
+    );
+  } catch (error) {
+    latestVersionPromise = null;
+    if (!state.creds.registered) await clearAuthState(config.account_id);
+    throw error;
+  }
 
   const socket = makeWASocket({
     version,
@@ -109,121 +329,243 @@ async function startSession(config: MirrorConfig) {
     printQRInTerminal: false,
     syncFullHistory: false,
     browser: ['DOMINA Mirror', 'Chrome', '1.0.0'],
-  })
+  });
 
   const session: MirrorSession = {
     accountId: config.account_id,
     configId: config.id,
+    generation,
     socket,
-    reconnecting: false,
-  }
-  sessions.set(config.account_id, session)
+    connected: false,
+    hadRegisteredCredentials: Boolean(state.creds.registered),
+    stopped: false,
+    qrRevision: 0,
+    connectionStartedAtMs: startedAt,
+    connectionUpdateQueue: Promise.resolve(),
+    connectionTimeout: null,
+    qrExpiryTimeout: null,
+  };
+  sessions.set(config.account_id, session);
 
-  socket.ev.on('creds.update', saveCreds)
+  const remainingConnectionMs = Math.max(
+    0,
+    startedAt + CONNECTION_TIMEOUT_MS - Date.now()
+  );
+  session.connectionTimeout = setTimeout(() => {
+    void handleConnectionTimeout(session).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to handle connection timeout'
+      );
+    });
+  }, remainingConnectionMs);
 
-  socket.ev.on('connection.update', async (update) => {
-    logger.info(
-      {
-        accountId: config.account_id,
-        connection: update.connection,
-        hasQr: Boolean(update.qr),
-        receivedPendingNotifications: update.receivedPendingNotifications,
-      },
-      'connection update',
-    )
+  socket.ev.on('creds.update', () => {
+    if (!isCurrentSession(session)) return;
+    void saveCreds().catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to persist Baileys credentials'
+      );
+    });
+  });
 
-    if (update.qr) {
-      const qrCode = await QRCode.toDataURL(update.qr, {
-        errorCorrectionLevel: 'M',
-        margin: 2,
-        width: 320,
-      })
-      await updateConfig(config.id, {
-        provider_status: 'qr_pending',
-        provider_qr_code: qrCode,
-        provider_qr_updated_at: new Date().toISOString(),
-        provider_last_error: null,
-        status: 'disconnected',
-        connected_at: null,
-        provider_mode: 'mirror',
-      })
-    }
+  socket.ev.on('connection.update', (update) => {
+    session.connectionUpdateQueue = session.connectionUpdateQueue
+      .then(() => handleConnectionUpdate(config, session, update))
+      .catch((error) => {
+        logger.error(
+          { error, accountId: session.accountId, generation },
+          'failed to process connection update'
+        );
+      });
+  });
 
-    if (update.connection === 'open') {
-      await updateConfig(config.id, {
-        provider_status: 'connected',
-        provider_qr_code: null,
-        provider_qr_updated_at: null,
-        provider_last_error: null,
-        status: 'connected',
-        connected_at: new Date().toISOString(),
-        provider_mode: 'mirror',
-      })
-    }
-
-    if (update.connection === 'close') {
-      const statusCode = (
-        update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined
-      )?.output?.statusCode
-      const loggedOut = statusCode === DisconnectReason.loggedOut
-      const message =
-        update.lastDisconnect?.error instanceof Error
-          ? update.lastDisconnect.error.message
-          : 'Conexao encerrada.'
-
-      sessions.delete(config.account_id)
-      await updateConfig(config.id, {
-        provider_status: loggedOut ? 'disconnected' : 'connecting',
-        provider_last_error: loggedOut ? null : message,
-        status: 'disconnected',
-        connected_at: null,
-      })
-
-      if (!loggedOut && !session.reconnecting) {
-        session.reconnecting = true
-        setTimeout(() => {
-          void startSession(config).catch((error) => {
-            logger.error({ error }, 'failed to restart mirror session')
-          })
-        }, 3000)
-      }
-    }
-  })
-
-  socket.ev.on('messages.upsert', async ({ messages }) => {
-    for (const message of messages) {
-      const normalized = await normalizeBaileysMessage(config, socket, message)
-      if (!normalized) continue
-      await deliverMessage(normalized)
-    }
-  })
+  socket.ev.on('messages.upsert', ({ messages }) => {
+    if (!isCurrentSession(session)) return;
+    void handleMessages(config, session, messages).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to process mirrored messages'
+      );
+    });
+  });
 }
 
-async function stopSession(accountId: string) {
-  const session = sessions.get(accountId)
-  if (!session) return
-  sessions.delete(accountId)
-  try {
-    await session.socket.logout()
-  } catch {
-    session.socket.end(undefined)
+async function handleConnectionUpdate(
+  config: MirrorConfig,
+  session: MirrorSession,
+  update: Partial<ConnectionState>
+) {
+  if (!isCurrentSession(session)) return;
+
+  logger.info(
+    {
+      accountId: config.account_id,
+      generation: session.generation,
+      connection: update.connection,
+      hasQr: Boolean(update.qr),
+      receivedPendingNotifications: update.receivedPendingNotifications,
+    },
+    'connection update'
+  );
+
+  if (update.qr) {
+    session.qrRevision += 1;
+    const qrRevision = session.qrRevision;
+    if (session.qrExpiryTimeout) clearTimeout(session.qrExpiryTimeout);
+    const qrCode = await QRCode.toDataURL(update.qr, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 320,
+    });
+    if (
+      !isCurrentSession(session) ||
+      session.connected ||
+      session.qrRevision !== qrRevision
+    ) {
+      return;
+    }
+
+    const now = Date.now();
+    const expiresAt = new Date(now + QR_TTL_MS).toISOString();
+    const accepted = await updateConfig(config.id, session.generation, {
+      provider_status: 'qr_pending',
+      provider_qr_code: qrCode,
+      provider_qr_updated_at: new Date(now).toISOString(),
+      provider_qr_expires_at: expiresAt,
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      provider_last_error: null,
+      status: 'disconnected',
+      connected_at: null,
+      provider_mode: 'mirror',
+    });
+    if (!accepted) {
+      await stopRuntimeSession(session, 'restart', false);
+      return;
+    }
+
+    session.qrExpiryTimeout = setTimeout(() => {
+      void expireQr(session, qrRevision).catch((error) => {
+        logger.error(
+          {
+            error,
+            accountId: session.accountId,
+            generation: session.generation,
+          },
+          'failed to expire QR code'
+        );
+      });
+    }, QR_TTL_MS);
+  }
+
+  if (update.connection === 'open') {
+    session.connected = true;
+    session.hadRegisteredCredentials = true;
+    cancelSessionTimers(session);
+    const connectedPhone = session.socket.user?.id
+      ?.split(':')[0]
+      ?.split('@')[0];
+    const accepted = await updateConfig(config.id, session.generation, {
+      provider_status: 'connected',
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_qr_expires_at: null,
+      provider_last_error: null,
+      provider_session_clear_requested: false,
+      provider_connection_started_at: null,
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      provider_phone: connectedPhone || null,
+      status: 'connected',
+      connected_at: new Date().toISOString(),
+      provider_mode: 'mirror',
+    });
+    if (!accepted) await stopRuntimeSession(session, 'restart', false);
+  }
+
+  if (update.connection === 'close') {
+    const statusCode = (
+      update.lastDisconnect?.error as
+        { output?: { statusCode?: number } } | undefined
+    )?.output?.statusCode;
+    const loggedOut = statusCode === DisconnectReason.loggedOut;
+    const message =
+      update.lastDisconnect?.error instanceof Error
+        ? update.lastDisconnect.error.message
+        : 'Conexao encerrada.';
+
+    session.stopped = true;
+    cancelSessionTimers(session);
+    if (sessions.get(config.account_id) === session) {
+      sessions.delete(config.account_id);
+    }
+
+    if (loggedOut) await clearAuthState(config.account_id);
+
+    await updateConfig(config.id, session.generation, {
+      provider_status: 'connecting',
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_qr_expires_at: null,
+      provider_session_clear_requested: loggedOut,
+      provider_connection_started_at: session.connected
+        ? new Date().toISOString()
+        : new Date(session.connectionStartedAtMs).toISOString(),
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      provider_last_error: loggedOut
+        ? 'A sessao do WhatsApp foi desconectada. Preparando um novo QR Code.'
+        : message,
+      status: 'disconnected',
+      connected_at: null,
+    });
+  }
+}
+
+async function handleMessages(
+  config: MirrorConfig,
+  session: MirrorSession,
+  messages: WAMessage[]
+) {
+  const generationIsCurrent = await updateConfig(
+    config.id,
+    session.generation,
+    { provider_worker_heartbeat_at: new Date().toISOString() },
+    { touchUpdatedAt: false }
+  );
+  if (!generationIsCurrent) {
+    await stopRuntimeSession(session, 'restart', false);
+    return;
+  }
+
+  for (const message of messages) {
+    if (!isCurrentSession(session)) return;
+    const normalized = await normalizeBaileysMessage(
+      config,
+      session.socket,
+      message
+    );
+    if (!normalized || !isCurrentSession(session)) continue;
+    await deliverMessage(normalized);
   }
 }
 
 async function normalizeBaileysMessage(
   config: MirrorConfig,
   socket: ReturnType<typeof makeWASocket>,
-  message: WAMessage,
+  message: WAMessage
 ) {
-  const remoteJid = message.key.remoteJid || ''
-  if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@g.us')) {
-    return null
+  const remoteJid = message.key.remoteJid || '';
+  if (
+    !remoteJid ||
+    remoteJid === 'status@broadcast' ||
+    remoteJid.endsWith('@g.us')
+  ) {
+    return null;
   }
 
-  const peerPhone = await resolveBaileysPeerPhone(
-    message.key,
-    (lid) => socket.signalRepository.lidMapping.getPNForLID(lid),
-  )
+  const peerPhone = await resolveBaileysPeerPhone(message.key, (lid) =>
+    socket.signalRepository.lidMapping.getPNForLID(lid)
+  );
   if (!peerPhone) {
     logger.warn(
       {
@@ -231,18 +573,18 @@ async function normalizeBaileysMessage(
         remoteJidAlt: message.key.remoteJidAlt,
         messageId: message.key.id,
       },
-      'skipping message because its WhatsApp LID has no phone mapping',
-    )
-    return null
+      'skipping message because its WhatsApp LID has no phone mapping'
+    );
+    return null;
   }
 
-  const messageObject = unwrapMessage(message.message)
-  if (!messageObject) return null
+  const messageObject = unwrapMessage(message.message);
+  if (!messageObject) return null;
 
-  const type = inferContentType(messageObject)
-  const text = extractText(messageObject)
-  const timestamp = Number(message.messageTimestamp || Date.now())
-  const fromMe = Boolean(message.key.fromMe)
+  const type = inferContentType(messageObject);
+  const text = extractText(messageObject);
+  const timestamp = Number(message.messageTimestamp || Date.now());
+  const fromMe = Boolean(message.key.fromMe);
 
   return {
     provider: 'baileys',
@@ -263,28 +605,26 @@ async function normalizeBaileysMessage(
       messageTimestamp: message.messageTimestamp,
       message,
     },
-  }
+  };
 }
 
 function unwrapMessage(message: WAMessage['message']) {
-  if (!message) return null
-  const record = message as Record<string, unknown>
+  if (!message) return null;
+  const record = message as Record<string, unknown>;
   const ephemeral = record.ephemeralMessage as
-    | { message?: WAMessage['message'] }
-    | undefined
-  if (ephemeral?.message) return unwrapMessage(ephemeral.message)
+    { message?: WAMessage['message'] } | undefined;
+  if (ephemeral?.message) return unwrapMessage(ephemeral.message);
   const viewOnce = record.viewOnceMessage as
-    | { message?: WAMessage['message'] }
-    | undefined
-  if (viewOnce?.message) return unwrapMessage(viewOnce.message)
-  return record
+    { message?: WAMessage['message'] } | undefined;
+  if (viewOnce?.message) return unwrapMessage(viewOnce.message);
+  return record;
 }
 
 function extractText(message: Record<string, unknown>) {
-  const extended = message.extendedTextMessage as { text?: string } | undefined
-  const image = message.imageMessage as { caption?: string } | undefined
-  const video = message.videoMessage as { caption?: string } | undefined
-  const document = message.documentMessage as { caption?: string } | undefined
+  const extended = message.extendedTextMessage as { text?: string } | undefined;
+  const image = message.imageMessage as { caption?: string } | undefined;
+  const video = message.videoMessage as { caption?: string } | undefined;
+  const document = message.documentMessage as { caption?: string } | undefined;
   return (
     (typeof message.conversation === 'string' ? message.conversation : null) ||
     extended?.text ||
@@ -292,78 +632,189 @@ function extractText(message: Record<string, unknown>) {
     video?.caption ||
     document?.caption ||
     null
-  )
+  );
 }
 
 function inferContentType(message: Record<string, unknown>) {
-  if (message.imageMessage) return 'image'
-  if (message.videoMessage) return 'video'
-  if (message.audioMessage) return 'audio'
-  if (message.documentMessage) return 'document'
-  if (message.locationMessage) return 'location'
-  return 'text'
+  if (message.imageMessage) return 'image';
+  if (message.videoMessage) return 'video';
+  if (message.audioMessage) return 'audio';
+  if (message.documentMessage) return 'document';
+  if (message.locationMessage) return 'location';
+  return 'text';
 }
 
 async function deliverMessage(message: unknown) {
-  const response = await fetch(`${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/events`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-mirror-worker-secret': workerSecret!,
-    },
-    body: JSON.stringify({ message }),
-  })
+  const response = await fetch(
+    `${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/events`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-mirror-worker-secret': workerSecret!,
+      },
+      body: JSON.stringify({ message }),
+    }
+  );
 
   if (!response.ok) {
-    const text = await response.text().catch(() => '')
-    logger.error({ status: response.status, text }, 'failed to deliver message')
+    const text = await response.text().catch(() => '');
+    logger.error(
+      { status: response.status, text },
+      'failed to deliver message'
+    );
   }
 }
 
 async function reconcileSessions() {
-  const configs = await fetchMirrorConfigs()
-  const activeAccountIds = new Set(configs.map((config) => config.account_id))
+  const configs = await fetchMirrorConfigs();
+  const configuredAccountIds = new Set(
+    configs.map((config) => config.account_id)
+  );
 
-  for (const [accountId] of sessions) {
-    if (!activeAccountIds.has(accountId)) {
-      await stopSession(accountId)
+  for (const [accountId, session] of sessions) {
+    if (!configuredAccountIds.has(accountId)) {
+      await stopRuntimeSession(session, 'restart', false);
     }
   }
 
-  for (const config of configs) {
-    if (statusAllowsSession(config.provider_status)) {
-      await startSession(config).catch(async (error) => {
-        logger.error({ error, accountId: config.account_id }, 'failed to start session')
-        await updateConfig(config.id, {
-          provider_status: 'error',
-          provider_last_error:
-            error instanceof Error ? error.message : 'Falha ao iniciar sessao.',
-          status: 'disconnected',
-          connected_at: null,
-        })
-      })
-    } else {
-      await stopSession(config.account_id)
+  await Promise.all(configs.map((config) => reconcileConfig(config)));
+}
+
+async function reconcileConfig(config: MirrorConfig) {
+  const generation = generationOf(config);
+  let session = sessions.get(config.account_id);
+
+  const heartbeatAccepted = await updateConfig(
+    config.id,
+    generation,
+    { provider_worker_heartbeat_at: new Date().toISOString() },
+    { touchUpdatedAt: false }
+  );
+  if (!heartbeatAccepted) {
+    if (session) await stopRuntimeSession(session, 'restart', false);
+    return;
+  }
+
+  const generationChanged = session && session.generation !== generation;
+  const requiresClear = Boolean(config.provider_session_clear_requested);
+
+  if (session && (generationChanged || requiresClear)) {
+    await stopRuntimeSession(
+      session,
+      requiresClear ? 'logout' : 'restart',
+      requiresClear
+    );
+    session = undefined;
+  }
+
+  if (config.provider_desired_state === 'disconnected') {
+    if (session) {
+      await stopRuntimeSession(
+        session,
+        requiresClear ? 'logout' : 'restart',
+        requiresClear
+      );
+    } else if (requiresClear) {
+      await clearAuthState(config.account_id);
     }
+
+    await updateConfig(config.id, generation, {
+      provider_status: 'disconnected',
+      provider_session_clear_requested: false,
+      provider_connection_started_at: null,
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_qr_expires_at: null,
+      provider_last_error: null,
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      status: 'disconnected',
+      connected_at: null,
+    });
+    return;
+  }
+
+  if (session && session.generation === generation) return;
+
+  if (config.provider_status === 'error' && !requiresClear) return;
+
+  if (requiresClear) {
+    await clearAuthState(config.account_id);
+    const accepted = await updateConfig(config.id, generation, {
+      provider_session_clear_requested: false,
+      provider_worker_heartbeat_at: new Date().toISOString(),
+    });
+    if (!accepted) return;
+    config.provider_session_clear_requested = false;
+  }
+
+  try {
+    await startSession(config);
+  } catch (error) {
+    logger.error(
+      { error, accountId: config.account_id, generation },
+      'failed to start session'
+    );
+    await updateConfig(config.id, generation, {
+      provider_status: 'error',
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_qr_expires_at: null,
+      provider_last_error:
+        error instanceof Error ? error.message : 'Falha ao iniciar sessao.',
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      status: 'disconnected',
+      connected_at: null,
+    });
   }
 }
 
 async function main() {
-  logger.info({ sessionRoot, appUrl, pollMs }, 'DOMINA Mirror worker started')
-  await reconcileSessions()
-  setInterval(() => {
-    void reconcileSessions().catch((error) => {
-      logger.error({ error }, 'session reconciliation failed')
-    })
-  }, pollMs)
+  logger.info({ sessionRoot, appUrl, pollMs }, 'DOMINA Mirror worker started');
+  while (!shuttingDown) {
+    try {
+      await reconcileSessions();
+    } catch (error) {
+      logger.error({ error }, 'session reconciliation failed');
+    }
+    if (!shuttingDown) {
+      await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+}
+
+async function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal }, 'stopping DOMINA Mirror worker');
+  await Promise.all(
+    [...sessions.values()].map((session) =>
+      stopRuntimeSession(session, 'restart', false)
+    )
+  );
+  logger.info('DOMINA Mirror worker stopped with credentials preserved');
+  process.exit(0);
 }
 
 process.on('SIGINT', () => {
-  logger.info('stopping DOMINA Mirror worker')
-  for (const accountId of sessions.keys()) {
-    void stopSession(accountId)
-  }
-  process.exit(0)
-})
+  void shutdown('SIGINT').catch((error) => {
+    logger.error({ error }, 'failed to stop worker cleanly');
+    process.exit(1);
+  });
+});
 
-void main()
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM').catch((error) => {
+    logger.error({ error }, 'failed to stop worker cleanly');
+    process.exit(1);
+  });
+});
+
+void main().catch((error) => {
+  logger.fatal({ error }, 'DOMINA Mirror worker failed');
+  for (const session of sessions.values()) {
+    session.stopped = true;
+    cancelSessionTimers(session);
+  }
+  process.exit(1);
+});

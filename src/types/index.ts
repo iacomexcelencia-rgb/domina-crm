@@ -269,7 +269,12 @@ export interface WhatsAppConfig {
   provider_webhook_url?: string | null;
   provider_qr_code?: string | null;
   provider_qr_updated_at?: string | null;
+  provider_qr_expires_at?: string | null;
   provider_last_error?: string | null;
+  provider_desired_state?: 'connected' | 'disconnected';
+  provider_session_generation?: number;
+  provider_connection_started_at?: string | null;
+  provider_worker_heartbeat_at?: string | null;
   provider_capabilities?: {
     official_templates?: boolean;
     broadcasts?: boolean;
