@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import nextEnv from '@next/env';
 import { createClient } from '@supabase/supabase-js';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
@@ -37,6 +38,7 @@ type MirrorSession = {
   qrRevision: number;
   connectionStartedAtMs: number;
   connectionUpdateQueue: Promise<void>;
+  credentialsSaveQueue: Promise<void>;
   connectionTimeout: ReturnType<typeof setTimeout> | null;
   qrExpiryTimeout: ReturnType<typeof setTimeout> | null;
 };
@@ -294,16 +296,11 @@ async function startSession(config: MirrorConfig) {
   if (!accepted || shuttingDown) return;
 
   const authPath = accountSessionPath(config.account_id);
+  // A leitura do QR pode gravar credenciais parciais antes do reinicio exigido
+  // pelo WhatsApp. Elas so devem ser apagadas por uma desconexao explicita ou
+  // por timeout, nunca durante a reconexao normal do handshake.
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
-  let authState = await useMultiFileAuthState(authPath);
-  if (
-    !authState.state.creds.registered &&
-    config.provider_status !== 'connected'
-  ) {
-    await clearAuthState(config.account_id);
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
-    authState = await useMultiFileAuthState(authPath);
-  }
+  const authState = await useMultiFileAuthState(authPath);
   const { state, saveCreds } = authState;
   let version: Awaited<ReturnType<typeof getLatestBaileysVersion>>;
   try {
@@ -328,7 +325,7 @@ async function startSession(config: MirrorConfig) {
     logger: logger.child({ accountId: config.account_id }),
     printQRInTerminal: false,
     syncFullHistory: false,
-    browser: ['DOMINA Mirror', 'Chrome', '1.0.0'],
+    browser: Browsers.ubuntu('DOMINA Mirror'),
   });
 
   const session: MirrorSession = {
@@ -342,6 +339,7 @@ async function startSession(config: MirrorConfig) {
     qrRevision: 0,
     connectionStartedAtMs: startedAt,
     connectionUpdateQueue: Promise.resolve(),
+    credentialsSaveQueue: Promise.resolve(),
     connectionTimeout: null,
     qrExpiryTimeout: null,
   };
@@ -360,9 +358,18 @@ async function startSession(config: MirrorConfig) {
     });
   }, remainingConnectionMs);
 
-  socket.ev.on('creds.update', () => {
+  socket.ev.on('creds.update', (credentials) => {
     if (!isCurrentSession(session)) return;
-    void saveCreds().catch((error) => {
+    if (credentials.registered) session.hadRegisteredCredentials = true;
+    session.credentialsSaveQueue = session.credentialsSaveQueue
+      .catch((error) => {
+        logger.error(
+          { error, accountId: session.accountId, generation },
+          'previous Baileys credential save failed'
+        );
+      })
+      .then(() => saveCreds());
+    void session.credentialsSaveQueue.catch((error) => {
       logger.error(
         { error, accountId: session.accountId, generation },
         'failed to persist Baileys credentials'
@@ -406,11 +413,24 @@ async function handleConnectionUpdate(
       connection: update.connection,
       hasQr: Boolean(update.qr),
       receivedPendingNotifications: update.receivedPendingNotifications,
+      isNewLogin: Boolean(
+        (update as Partial<ConnectionState> & { isNewLogin?: boolean })
+          .isNewLogin
+      ),
     },
     'connection update'
   );
 
-  if (update.qr) {
+  const isNewLogin = Boolean(
+    (update as Partial<ConnectionState> & { isNewLogin?: boolean }).isNewLogin
+  );
+  if (isNewLogin) {
+    session.hadRegisteredCredentials = true;
+    if (session.qrExpiryTimeout) clearTimeout(session.qrExpiryTimeout);
+    session.qrExpiryTimeout = null;
+  }
+
+  if (update.qr && !session.hadRegisteredCredentials) {
     session.qrRevision += 1;
     const qrRevision = session.qrRevision;
     if (session.qrExpiryTimeout) clearTimeout(session.qrExpiryTimeout);
@@ -489,10 +509,24 @@ async function handleConnectionUpdate(
         { output?: { statusCode?: number } } | undefined
     )?.output?.statusCode;
     const loggedOut = statusCode === DisconnectReason.loggedOut;
+    const restartRequired = statusCode === DisconnectReason.restartRequired;
     const message =
       update.lastDisconnect?.error instanceof Error
         ? update.lastDisconnect.error.message
         : 'Conexao encerrada.';
+
+    try {
+      await withTimeout(
+        session.credentialsSaveQueue,
+        SOCKET_STOP_TIMEOUT_MS,
+        'Tempo limite ao salvar credenciais do WhatsApp.'
+      );
+    } catch (error) {
+      logger.error(
+        { error, accountId: session.accountId, generation: session.generation },
+        'failed to flush Baileys credentials before reconnecting'
+      );
+    }
 
     session.stopped = true;
     cancelSessionTimers(session);
@@ -502,22 +536,50 @@ async function handleConnectionUpdate(
 
     if (loggedOut) await clearAuthState(config.account_id);
 
-    await updateConfig(config.id, session.generation, {
+    const reconnectStartedAt = restartRequired
+      ? new Date()
+      : session.connected
+        ? new Date()
+        : new Date(session.connectionStartedAtMs);
+    logger.warn(
+      {
+        accountId: config.account_id,
+        generation: session.generation,
+        statusCode,
+        loggedOut,
+        restartRequired,
+        message,
+      },
+      'WhatsApp connection closed'
+    );
+
+    const accepted = await updateConfig(config.id, session.generation, {
       provider_status: 'connecting',
       provider_qr_code: null,
       provider_qr_updated_at: null,
       provider_qr_expires_at: null,
       provider_session_clear_requested: loggedOut,
-      provider_connection_started_at: session.connected
-        ? new Date().toISOString()
-        : new Date(session.connectionStartedAtMs).toISOString(),
+      provider_connection_started_at: reconnectStartedAt.toISOString(),
       provider_worker_heartbeat_at: new Date().toISOString(),
       provider_last_error: loggedOut
         ? 'A sessao do WhatsApp foi desconectada. Preparando um novo QR Code.'
-        : message,
+        : restartRequired
+          ? null
+          : `Conexao interrompida${statusCode ? ` (codigo ${statusCode})` : ''}: ${message}`,
       status: 'disconnected',
       connected_at: null,
     });
+
+    // O WhatsApp encerra o primeiro socket com codigo 515 depois de aceitar o
+    // QR. Isso faz parte do pareamento: as credenciais salvas devem ser usadas
+    // imediatamente em um novo socket, sem exibir outro QR ao usuario.
+    if (accepted && restartRequired && !loggedOut && !shuttingDown) {
+      await startSession({
+        ...config,
+        provider_status: 'connecting',
+        provider_connection_started_at: reconnectStartedAt.toISOString(),
+      });
+    }
   }
 }
 
