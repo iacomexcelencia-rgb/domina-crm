@@ -14,7 +14,11 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import P from 'pino';
 import QRCode from 'qrcode';
-import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity';
+import {
+  indexBaileysContactNames,
+  resolveBaileysContactName,
+} from '../../src/lib/whatsapp/baileys-contact-names.ts';
+import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity.ts';
 
 type MirrorConfig = {
   id: string;
@@ -41,6 +45,8 @@ type MirrorSession = {
   credentialsSaveQueue: Promise<void>;
   connectionTimeout: ReturnType<typeof setTimeout> | null;
   qrExpiryTimeout: ReturnType<typeof setTimeout> | null;
+  contactNames: Map<string, string>;
+  providerAccountName: string | null;
 };
 
 type StopMode = 'restart' | 'logout';
@@ -342,6 +348,12 @@ async function startSession(config: MirrorConfig) {
     credentialsSaveQueue: Promise.resolve(),
     connectionTimeout: null,
     qrExpiryTimeout: null,
+    contactNames: new Map(),
+    providerAccountName:
+      state.creds.me?.name?.trim() ||
+      state.creds.me?.verifiedName?.trim() ||
+      state.creds.me?.notify?.trim() ||
+      null,
   };
   sessions.set(config.account_id, session);
 
@@ -361,6 +373,13 @@ async function startSession(config: MirrorConfig) {
   socket.ev.on('creds.update', (credentials) => {
     if (!isCurrentSession(session)) return;
     if (credentials.registered) session.hadRegisteredCredentials = true;
+    if (credentials.me) {
+      session.providerAccountName =
+        credentials.me.name?.trim() ||
+        credentials.me.verifiedName?.trim() ||
+        credentials.me.notify?.trim() ||
+        session.providerAccountName;
+    }
     session.credentialsSaveQueue = session.credentialsSaveQueue
       .catch((error) => {
         logger.error(
@@ -396,6 +415,21 @@ async function startSession(config: MirrorConfig) {
         'failed to process mirrored messages'
       );
     });
+  });
+
+  socket.ev.on('messaging-history.set', ({ contacts }) => {
+    if (!isCurrentSession(session)) return;
+    indexBaileysContactNames(session.contactNames, contacts);
+  });
+
+  socket.ev.on('contacts.upsert', (contacts) => {
+    if (!isCurrentSession(session)) return;
+    indexBaileysContactNames(session.contactNames, contacts);
+  });
+
+  socket.ev.on('contacts.update', (contacts) => {
+    if (!isCurrentSession(session)) return;
+    indexBaileysContactNames(session.contactNames, contacts);
   });
 }
 
@@ -482,6 +516,11 @@ async function handleConnectionUpdate(
   if (update.connection === 'open') {
     session.connected = true;
     session.hadRegisteredCredentials = true;
+    session.providerAccountName =
+      session.socket.user?.name?.trim() ||
+      session.socket.user?.verifiedName?.trim() ||
+      session.socket.user?.notify?.trim() ||
+      session.providerAccountName;
     cancelSessionTimers(session);
     const connectedPhone = session.socket.user?.id
       ?.split(':')[0]
@@ -603,7 +642,7 @@ async function handleMessages(
     if (!isCurrentSession(session)) return;
     const normalized = await normalizeBaileysMessage(
       config,
-      session.socket,
+      session,
       message
     );
     if (!normalized || !isCurrentSession(session)) continue;
@@ -613,7 +652,7 @@ async function handleMessages(
 
 async function normalizeBaileysMessage(
   config: MirrorConfig,
-  socket: ReturnType<typeof makeWASocket>,
+  session: MirrorSession,
   message: WAMessage
 ) {
   const remoteJid = message.key.remoteJid || '';
@@ -626,7 +665,7 @@ async function normalizeBaileysMessage(
   }
 
   const peerPhone = await resolveBaileysPeerPhone(message.key, (lid) =>
-    socket.signalRepository.lidMapping.getPNForLID(lid)
+    session.socket.signalRepository.lidMapping.getPNForLID(lid)
   );
   if (!peerPhone) {
     logger.warn(
@@ -647,6 +686,14 @@ async function normalizeBaileysMessage(
   const text = extractText(messageObject);
   const timestamp = Number(message.messageTimestamp || Date.now());
   const fromMe = Boolean(message.key.fromMe);
+  const addressBookName = resolveBaileysContactName(
+    session.contactNames,
+    message.key,
+    peerPhone
+  );
+  const contactName = fromMe
+    ? addressBookName
+    : message.pushName?.trim() || addressBookName;
 
   return {
     provider: 'baileys',
@@ -656,7 +703,19 @@ async function normalizeBaileysMessage(
     configOwnerUserId: config.user_id,
     providerMessageId: message.key.id || `baileys-${Date.now()}`,
     from: peerPhone,
-    contactName: message.pushName || peerPhone,
+    contactName,
+    contactNameSource: fromMe
+      ? addressBookName
+        ? 'address_book'
+        : null
+      : message.pushName
+        ? 'peer_profile'
+        : addressBookName
+          ? 'address_book'
+          : null,
+    providerAccountName:
+      session.providerAccountName ||
+      (fromMe ? message.pushName?.trim() || null : null),
     timestamp,
     type,
     text,

@@ -10,5 +10,6 @@ RUN npm ci --omit=dev
 COPY tsconfig.json ./
 COPY workers ./workers
 COPY src/lib/whatsapp/baileys-identity.ts ./src/lib/whatsapp/baileys-identity.ts
+COPY src/lib/whatsapp/baileys-contact-names.ts ./src/lib/whatsapp/baileys-contact-names.ts
 
 CMD ["npm", "run", "mirror:start"]
