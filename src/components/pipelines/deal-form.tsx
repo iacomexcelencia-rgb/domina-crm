@@ -41,6 +41,7 @@ import {
   normalizeStateCode,
 } from "@/lib/contacts/location";
 import { DealOutcomeDialog } from "@/components/pipelines/deal-outcome-dialog";
+import { fetchPagedRows } from "@/lib/supabase/fetch-paged";
 
 interface DealFormProps {
   open: boolean;
@@ -87,6 +88,10 @@ export function DealForm({
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const selectedContact =
+    contacts.find((contact) => contact.id === contactId) ??
+    (deal?.contact_id === contactId ? deal.contact : undefined);
+
   // Reset the form fields every time the sheet opens or its input
   // props change. This is a legitimate prop-driven sync; the rule is
   // over-cautious here, hence the block-level disable.
@@ -127,12 +132,19 @@ export function DealForm({
     if (!open) return;
     let cancelled = false;
     (async () => {
-      const [c, p] = await Promise.all([
-        supabase.from("contacts").select("*").order("name"),
+      const [contactRows, p] = await Promise.all([
+        fetchPagedRows((from, to) =>
+          supabase
+            .from("contacts")
+            .select("*")
+            .order("name")
+            .order("id")
+            .range(from, to),
+        ),
         supabase.from("profiles").select("*").order("full_name"),
       ]);
       if (cancelled) return;
-      setContacts((c.data ?? []) as Contact[]);
+      setContacts(contactRows as Contact[]);
       setProfiles((p.data ?? []) as Profile[]);
     })();
     return () => {
@@ -331,6 +343,16 @@ export function DealForm({
                   </option>
                 ))}
               </select>
+
+              <div className="grid gap-2">
+                <Label className="text-muted-foreground">Telefone</Label>
+                <Input
+                  value={selectedContact?.phone ?? ""}
+                  readOnly
+                  placeholder="Telefone não informado"
+                  className="border-border bg-muted text-foreground"
+                />
+              </div>
 
               {linkedConversation && (
                 <Link

@@ -8,7 +8,6 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
-import { getPreviewModuleByHref } from "@/lib/preview-modules";
 import {
   Bell,
   Bot,
@@ -16,8 +15,8 @@ import {
   GitBranch,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   MessageSquare,
-  Radio,
   Radar,
   Receipt,
   Settings,
@@ -86,11 +85,6 @@ interface NavItem {
   href: string;
   label: string;
   icon: typeof LayoutDashboard;
-  /**
-   * When true, the nav row renders a small "Beta" chip after the label.
-   * Purely informational — doesn't affect routing or access.
-   */
-  beta?: boolean;
 }
 
 const navItems: NavItem[] = [
@@ -100,9 +94,12 @@ const navItems: NavItem[] = [
   { href: "/contacts", label: "Contatos", icon: Users },
   { href: "/radar", label: "Radar", icon: Radar },
   { href: "/pipelines", label: "Funis", icon: GitBranch },
-  { href: "/broadcasts", label: "Campanhas", icon: Radio },
-  { href: "/automations", label: "Automacoes", icon: Zap },
-  { href: "/flows", label: "Fluxos", icon: Workflow, beta: true },
+];
+
+const platformAdminNavItems: NavItem[] = [
+  { href: "/broadcasts", label: "Campanhas", icon: Megaphone },
+  { href: "/automations", label: "Automações", icon: Zap },
+  { href: "/flows", label: "Fluxos", icon: Workflow },
   { href: "/agents", label: "Agentes IA", icon: Bot },
 ];
 
@@ -231,8 +228,6 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               const isActive =
                 pathname === item.href ||
                 (item.href !== "/dashboard" && pathname.startsWith(item.href));
-              const previewModule = getPreviewModuleByHref(item.href);
-              const isPreviewLocked = !!previewModule && !isPlatformAdmin;
 
               const showUnreadDot =
                 item.href === "/inbox" && totalUnread > 0 && !isActive;
@@ -258,22 +253,6 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                   >
                     <item.icon className="h-4 w-4" />
                     <span className="flex-1">{item.label}</span>
-                    {isPreviewLocked && (
-                      <span
-                        aria-label="Modulo em breve"
-                        className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-300"
-                      >
-                        Em breve
-                      </span>
-                    )}
-                    {item.beta && (
-                      <span
-                        aria-label="Beta feature"
-                        className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-300"
-                      >
-                        Beta
-                      </span>
-                    )}
                     {showUnreadDot && (
                       <span
                         aria-label={`${totalUnread} unread conversation${totalUnread === 1 ? "" : "s"}`}
@@ -296,6 +275,37 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               );
             })}
           </ul>
+
+          {isPlatformAdmin ? (
+            <>
+              <p className="mb-2 mt-5 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                Recursos avançados
+              </p>
+              <ul className="flex flex-col gap-1">
+                {platformAdminNavItems.map((item) => {
+                  const isActive =
+                    pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        className={cn(
+                          "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2",
+                          isActive
+                            ? "bg-primary/10 text-primary"
+                            : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                        )}
+                      >
+                        <item.icon className="h-4 w-4" />
+                        {item.label}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : null}
 
           <div className="my-4 border-t border-border" />
 

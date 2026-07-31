@@ -1,419 +1,508 @@
 # DOMINA CRM - Handoff
 
-Atualizado em: 16/07/2026
+Atualizado em: 29/07/2026
 
-## Estado Atual
+## Leitura obrigatoria
 
-O DOMINA CRM foi publicado em producao para uso da Fabrica de Mentores:
+Este documento registra o ponto exato de retomada do reposicionamento:
 
-- https://dominacrm.vercel.app
+- DOMINA Essencial;
+- Radar com creditos;
+- cobranca Asaas;
+- entrada automatica de leads no funil;
+- retirada de Campanhas, Automacoes, Fluxos e Agentes IA;
+- futuro beta controlado do Mirror com envio.
 
-Deploy Vercel:
+O trabalho esta parcialmente implementado no checkout local. A migration nova
+FOI aplicada e validada no Supabase de producao em 29/07/2026. O conjunto de
+alteracoes foi publicado na Vercel no mesmo dia e esta ativo no dominio oficial.
 
-- Projeto: `dominacrm`
-- Target: `production`
-- Status: `Ready`
-- Alias validado: `https://dominacrm.vercel.app`
-- Deploy inspecionado: `dpl_95Gf266bGt4LjMvTjzfkb7b86jQE`
+Nao considerar a entrega concluida antes de integrar as pendencias, executar a
+bateria completa de testes e seguir o procedimento canonico de publicacao.
 
-Rotas validadas em producao:
+## Producao atualmente em uso
 
-- `/login`: `200`
-- `/signup`: `200`
-- `/forgot-password`: `200`
-- `/dashboard`, `/contacts`, `/pipelines`, `/radar`, `/settings`: `307` sem sessao, redirecionando corretamente para login.
-- `/api/invitations/test-invalid-token/peek`: `200 {"ok":false,"reason":"not_found"}`, confirmando acesso ao Supabase em runtime.
-- `/api/automations`: `401` sem sessao, confirmando API protegida.
+- Aplicacao: https://dominacrm.vercel.app
+- Projeto Vercel: `dominacrm`
+- Equipe Vercel: `OMaestrodaIA`
+- Project ID: `prj_8YvglEPYOVXcThTeth5thJV9Vxph`
+- Team/Org ID: `team_HUL6LZMLyz7jD2pPXif40Rgr`
+- Supabase: projeto `fabricadementores`
+- Railway: projeto `upbeat-liberation`, servico `domina-crm`
+- Railway hospeda somente o worker persistente do DOMINA Mirror.
+- Vercel hospeda somente o CRM Next.js.
 
-Validacao executada:
+A conta da Fabrica de Mentores esta em uso real. Preservar contatos, funis,
+conversas, configuracao e sessao do Mirror durante todo o rollout.
 
-- `npm run typecheck` passou com sucesso.
-- `npm run test` passou com sucesso: 60 arquivos, 597 testes.
-- `npm run lint` passou sem erros; restam avisos antigos nao bloqueantes em arquivos fora desta entrega.
-- `npm run build` passou com sucesso.
-- Build de producao da Vercel passou com sucesso.
+## Produto aprovado
 
-Observacao: o projeto ja possui muitas alteracoes locais de entregas anteriores. Esta atualizacao documenta WhatsApp multi-provedor, DOMINA Mirror, integracao entre conversa/contato/funil e a nova identidade visual oficial do DOMINA CRM.
+### Planos
 
-## Producao E Vercel
+- DOMINA Essencial: R$ 37,99 por mes, ate 3 usuarios, Radar e Mirror somente
+  leitura.
+- DOMINA Completo: R$ 47,99 por mes, com envio e recebimento pelo Mirror.
+- O Completo deve aparecer como beta controlado e nao possuir checkout publico
+  para contas nao autorizadas.
+- Trial: 14 dias, sem cartao, com 100 leads validos do Radar uma unica vez.
+- Assinante ativo: 20 creditos gratuitos por ciclo mensal, sem acumulacao.
+- Pacotes Radar:
+  - 100 creditos por R$ 19,90;
+  - 300 creditos por R$ 49,90;
+  - 1.000 creditos por R$ 129,90.
 
-Variaveis configuradas em producao na Vercel:
+### Escopo do CRM
 
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `ENCRYPTION_KEY`
-- `META_APP_SECRET`
-- `NEXT_PUBLIC_SITE_URL=https://dominacrm.vercel.app`
-- `ALLOWED_INVITE_HOSTS=dominacrm.vercel.app`
-- `GOOGLE_MAPS_API_KEY`
-- `MIRROR_WORKER_SECRET`
+O DOMINA passa a ser um CRM simples e de alta performance para empresarios que
+precisam organizar contatos, WhatsApp, prospeccao e funis.
 
-Convites:
+Campanhas, Automacoes, Fluxos e Agentes IA saem da experiencia. As tabelas
+antigas permanecem temporariamente para rollback.
 
-- A API de convites usa `NEXT_PUBLIC_SITE_URL` como prioridade maxima.
-- Em producao, links gerados devem sair como `https://dominacrm.vercel.app/join/<token>`.
-- `ALLOWED_INVITE_HOSTS` restringe hosts de convite ao dominio oficial.
+O recurso leve `/api/ai/draft` deve continuar disponivel para sugestoes e
+rascunhos. Agentes autonomos ficam bloqueados.
 
-Importante:
+## Estado do codigo atual
 
-- O app principal esta na Vercel.
-- O DOMINA Mirror/Baileys nao deve rodar dentro da Vercel, pois precisa de processo Node persistente.
-- Para o Mirror em producao, hospedar `npm run mirror:start` em Railway, Render, Fly.io, VPS ou Docker com disco persistente.
-- Foi adicionado `Dockerfile.mirror` para empacotar somente o worker DOMINA Mirror.
-- Foi adicionado `docs/domina-mirror-production.md` com passo a passo de Railway/Render, variaveis e volume persistente.
-- Caminho recomendado do volume persistente: `/app/.mirror-sessions`.
+### 1. Migration aditiva criada e aplicada
 
-## Modulos Em Breve
+Arquivo:
 
-Para o lancamento inicial, estes modulos ficam bloqueados para clientes e liberados apenas para `platform_admins` ativos:
+- `supabase/migrations/20260728120000_domina_essential_billing_radar_intake.sql`
 
-- Campanhas
-- Automacoes
-- Fluxos
-- Agentes IA
+Inclui:
 
-Implementacao:
+- metadados de plano e provedor de cobranca em `accounts`;
+- limite padrao de 3 membros;
+- flags de ativacao:
+  - `essential_billing_enabled`;
+  - `radar_credits_enabled`;
+  - `lead_intake_enabled`;
+  - `mirror_send_enabled`;
+  - `mirror_send_beta_enabled`;
+- trial futuro de 14 dias;
+- pedidos e eventos idempotentes de billing;
+- livro-razao, lotes, reservas e consumo FIFO de creditos do Radar;
+- concessao unica de 100 creditos no trial;
+- concessao mensal de 20 creditos sem carregar o saldo mensal anterior;
+- pacotes com validade de 12 meses;
+- etapa de entrada configuravel por funil;
+- fila e RPCs de classificacao de leads;
+- RLS, indices, protecoes e grants.
 
-- Navegacao mostra selo `Em breve` para usuarios comuns.
-- Paginas desses modulos exibem uma tela profissional de disponibilidade futura.
-- Atalhos operacionais no painel foram removidos para usuarios que nao sao admin global.
-- APIs internas sensiveis foram bloqueadas por middleware para usuarios comuns:
-  - `/api/ai`
-  - `/api/automations`
-  - `/api/flows`
-  - `/api/whatsapp/broadcast`
-- API publica de campanhas `/api/v1/broadcasts` tambem exige que a chave tenha sido criada por um admin global ativo.
+Regra de seguranca:
 
-## Identidade Visual Oficial DOMINA
+- flags novas ficam desligadas para contas ja existentes;
+- novas contas recebem os recursos novos conforme os defaults da migration;
+- isso evita mudar silenciosamente a conta da Fabrica de Mentores.
 
-Foi implementada uma revisao visual baseada exclusivamente na logomarca oficial:
+Aplicacao em producao:
 
-- Paleta institucional: azul-marinho, azul eletrico, dourado e branco-gelo.
-- O modo claro institucional agora e o padrao global.
-- O modo escuro continua disponivel como preferencia opcional.
-- Os temas alternativos violeta, verde, cobalto, ambar e rosa foram removidos da interface e do catalogo ativo.
-- `data-theme` fica fixado em `domina`; `data-mode` continua aceitando `light` e `dark`.
-- Uma migracao versionada no `localStorage` aplica o modo claro uma unica vez aos navegadores existentes.
-- Depois da migracao, a escolha manual do usuario volta a ser preservada normalmente.
-- A logomarca DOMINA usa o PNG oficial transparente, sem placa, quadrado, borda ou fundo branco artificial.
-- No sidebar, o cabecalho da marca possui 80px e enquadra o lockup completo: simbolo, `DOMINA`, `CRM` e filetes dourados, sem recorte ou distorcao.
-- Login, cadastro, recuperacao de senha, convite e barra lateral usam o novo tratamento de marca.
-- Os logos da Fabrica de Mentores e Excelencia ficam em uma faixa azul-marinho discreta e legivel nas telas de acesso.
-- A pagina `Configuracoes > Aparencia` oferece somente `Claro institucional` e `Escuro institucional`.
-- A cor do navegador foi ajustada para acompanhar superfices claras e escuras.
+- projeto confirmado: `fabricadementores` (`vjzoxwufoaubofcdkauh`);
+- validacao integral executada primeiro dentro de `BEGIN`/`ROLLBACK`;
+- aplicacao definitiva concluida no SQL Editor com papel `postgres`;
+- versao `20260728120000` registrada em
+  `supabase_migrations.schema_migrations`;
+- sete tabelas, novas colunas de `accounts` e nove RPCs confirmados pela API
+  REST com a `service_role`;
+- flags das contas existentes permaneceram desligadas.
 
-Arquivos centrais da identidade:
+### 2. Limite de equipe
 
-- `src/app/globals.css`: tokens de superficies, textos, bordas, azul e dourado.
-- `src/lib/themes.ts`: tema DOMINA unico, modo claro padrao e versao da migracao visual.
-- `src/app/layout.tsx`: inicializacao sem flash, migracao e cor do navegador.
-- `src/components/brand/brand-lockup.tsx`: marca transparente e faixa de parceiros.
-- `src/components/layout/sidebar.tsx`: logomarca transparente na navegacao.
-- `src/components/settings/appearance-panel.tsx`: seletor claro/escuro institucional.
-- `src/app/(auth)/login/page.tsx`
-- `src/app/(auth)/signup/page.tsx`
-- `src/app/(auth)/forgot-password/page.tsx`
+Arquivo:
 
-Validacao visual realizada:
+- `src/app/api/account/invitations/route.ts`
 
-- `/login`, `/signup` e `/forgot-password` carregaram com a marca DOMINA.
-- Tema ativo confirmado como `domina` e modo inicial como `light`.
-- Nenhum erro do Next foi exibido.
-- Nenhum estouro horizontal foi detectado nas telas de acesso.
+Estado:
 
-## WhatsApp Multi-Provedor
+- bloqueia convite que ultrapasse `accounts.max_members`;
+- considera membros ativos e convites pendentes;
+- valor padrao esperado: 3.
 
-Foi implementada a arquitetura com quatro opcoes de conexao:
+Falta validar com RLS e fluxo real de convite apos a migration.
 
-- API oficial Meta: conexao principal, recomendada para operacao formal, templates oficiais e campanhas.
-- Evolution API: alternativa por QR Code para atendimento 1:1, IA, follow-up e automacoes leves.
-- Z-API: alternativa por QR Code para atendimento 1:1, IA, follow-up e automacoes leves.
-- DOMINA Mirror: espelhamento sem API externa usando Baileys/WhatsApp Web, somente leitura nesta primeira versao.
+### 3. Asaas
 
-Regras de produto:
+Arquivos:
 
-- A mesma caixa de entrada, contatos, conversas, IA, fluxos e automacoes continuam sendo usados.
-- O provedor ativo muda apenas o transporte de envio/recebimento.
-- Campanhas em massa e templates oficiais ficam bloqueados para Evolution e Z-API.
-- No DOMINA Mirror, envio pelo CRM, campanhas, templates, auto-resposta da IA e fluxos que enviam mensagem ficam bloqueados.
-- No DOMINA Mirror, mensagens recebidas e mensagens enviadas pelo telefone aparecem na conversa; contatos, tags, notas e funis continuam liberados.
-- DOMINA Mirror foi validado localmente com QR Code e mensagem real enviada pelo celular: a mensagem chegou no Inbox e o contato foi criado/atualizado em Contatos.
-- Evolution e Z-API nao sao hospedados pelo DOMINA nesta versao; o CRM conecta em instancias externas.
-- DOMINA Mirror exige um worker Node persistente separado do Next/Vercel serverless.
+- `src/lib/billing/asaas.ts`
+- `src/lib/billing/asaas.test.ts`
+- `src/app/api/billing/asaas/checkout/route.ts`
+- `src/app/api/billing/asaas/checkout/route.test.ts`
+- `src/app/api/billing/asaas/webhook/route.ts`
+- `src/app/api/billing/asaas/webhook/route.test.ts`
 
-## Conversas, Contatos e Funis
+Implementado:
 
-Fluxo atual validado:
+- catalogo Essencial, Completo e tres pacotes Radar;
+- checkout por Pix, boleto e cartao;
+- Essencial publico;
+- Completo bloqueado sem `mirror_send_beta_enabled`;
+- pedidos idempotentes;
+- webhook idempotente;
+- ativacao, renovacao, atraso, cancelamento e estorno;
+- concessao dos creditos do pacote somente apos confirmacao.
 
-- Mensagens recebidas pelo DOMINA Mirror criam conversa e contato automaticamente.
-- A lateral da conversa permite adicionar notas e visualizar etiquetas/negocios ativos.
-- A lateral da conversa agora tem o botao `Lancar no funil`.
-- Ao clicar em `Lancar no funil`, o usuario escolhe funil, etapa e valor estimado, e o contato vira uma oportunidade.
-- A oportunidade criada pela lateral da conversa herda automaticamente o responsavel atribuido na conversa.
-- O formulario tradicional de negocio tambem preenche automaticamente o responsavel quando o contato selecionado ja tem uma conversa atribuida.
-- Durante a validacao final, os dois fluxos de abertura/atribuicao foram ajustados para nao atualizar estado de forma sincrona dentro de efeitos React; o comportamento funcional foi preservado.
+Variaveis ainda precisam ser configuradas:
 
-Detalhe tecnico:
+- `ASAAS_API_KEY`
+- `ASAAS_API_URL` (sandbox durante homologacao; producao depois)
+- `ASAAS_WEBHOOK_TOKEN`
 
-- `conversations.assigned_agent_id` guarda o `auth.users.id` do responsavel pela conversa.
-- `deals.assigned_to` referencia `profiles.id`.
-- Por isso, antes de criar a oportunidade, o app resolve o `profiles.id` correspondente ao `assigned_agent_id` da conversa mais recente do contato.
+Nunca registrar valores dessas chaves neste documento, Git ou logs.
 
-## Arquivos Principais Alterados/Criados
+Rota e testes de billing estao alinhados; a bateria completa passou antes da
+publicacao.
 
-Interface:
+Concluido localmente em 2026-07-29:
 
-- `src/components/settings/whatsapp-config.tsx`
-- `src/components/brand/brand-lockup.tsx`
-- `src/components/settings/appearance-panel.tsx`
+- tela de checkout para Essencial e pacotes Radar;
+- Pix, boleto e cartao na interface;
+- Completo continua fora do checkout publico;
+- painel de assinatura corrigido para trial de 14 dias;
+- extrato de creditos disponivel no Radar.
+
+Ainda falta:
+
+- homologacao sandbox do Asaas e webhooks reais;
+- configuracao segura das variaveis na Vercel;
+- `ASAAS_API_KEY`, `ASAAS_API_URL` e `ASAAS_WEBHOOK_TOKEN` nao estao
+  configuradas no ambiente local nem na Vercel de producao.
+- sem essas variaveis, login e uso normal continuam funcionando; somente a
+  criacao de cobranca retorna servico indisponivel.
+
+### 4. Radar com creditos
+
+Arquivo alterado:
+
+- `src/lib/radar/server.ts`
+
+Implementado parcialmente:
+
+- contas com `radar_credits_enabled` consultam saldo;
+- pesquisa e limitada ao saldo disponivel;
+- reserva ocorre antes da consulta ao Places;
+- somente leads novos, validos, com telefone e salvos consomem credito;
+- duplicados, falhas e telefone invalido nao devem consumir;
+- reserva e finalizada com o consumo real, inclusive em erro.
+
+Concluido localmente em 2026-07-29:
+
+- saldo e extrato adicionados ao `RadarSnapshot`;
+- saldo, alerta baixo e botao `Adicionar creditos` na interface;
+- interface dos tres pacotes;
+- quantidade solicitada limitada ao saldo;
+- saldo zerado bloqueia nova busca;
+- limite de 10 pesquisas automaticas por hora e por conta;
+- testes unitarios do limite.
+
+Ainda falta:
+
+- testes de integracao do ciclo reservar/finalizar em banco de teste;
+- confirmar que contas antigas com flag desligada continuam sem alteracao;
+- verificar custo real e quantidade retornada pelo Google Places.
+
+### 5. Landing e navegacao
+
+Arquivos:
+
+- `src/app/page.tsx`
+- `src/app/landing.module.css`
 - `src/components/layout/sidebar.tsx`
 
-Tema e inicializacao visual:
+Implementado:
 
-- `src/app/globals.css`
-- `src/lib/themes.ts`
-- `src/app/layout.tsx`
+- landing reposicionada para organizacao comercial, Radar, funis e WhatsApp;
+- precos, trial e pacotes apresentados;
+- Completo identificado como beta;
+- Campanhas, Automacoes, Fluxos e Agentes IA removidos da barra lateral.
 
-Rotas internas:
+Validacao focada de landing/sidebar passou em typecheck e lint durante o
+desenvolvimento isolado. Precisa ser revalidada no conjunto integrado e em
+desktop/mobile.
 
-- `src/app/api/whatsapp/providers/route.ts`
-- `src/app/api/whatsapp/providers/connect/route.ts`
-- `src/app/api/whatsapp/providers/status/route.ts`
-- `src/app/api/whatsapp/providers/disconnect/route.ts`
-- `src/app/api/whatsapp/webhook/[provider]/route.ts`
-- `src/app/api/whatsapp/mirror/events/route.ts`
+### 6. Modulos antigos bloqueados
 
-Camada de provedores:
+Arquivos centrais:
 
-- `src/lib/whatsapp/providers/types.ts`
-- `src/lib/whatsapp/providers/index.ts`
-- `src/lib/whatsapp/providers/evolution.ts`
-- `src/lib/whatsapp/providers/zapi.ts`
-- `src/lib/whatsapp/providers/baileys.ts`
+- `src/lib/product-access/modules.ts`
+- `src/lib/product-access/modules.test.ts`
+- `src/lib/product-access/unavailable-page.tsx`
+- layouts em:
+  - `src/app/(dashboard)/broadcasts/layout.tsx`
+  - `src/app/(dashboard)/automations/layout.tsx`
+  - `src/app/(dashboard)/flows/layout.tsx`
+  - `src/app/(dashboard)/agents/layout.tsx`
+- varias rotas em `src/app/api/ai`, `src/app/api/automations`,
+  `src/app/api/flows`, `src/app/api/v1/broadcasts` e
+  `src/app/api/whatsapp/broadcast`;
+- `src/components/dashboard/quick-actions.tsx`.
 
-Entrada normalizada:
+Implementado:
 
+- paginas retornam indisponibilidade profissional;
+- APIs antigas retornam HTTP 410, resposta padronizada e `no-store`;
+- atalhos antigos foram removidos;
+- `/api/ai/draft` foi preservada;
+- nenhuma tabela ou dado antigo foi removido.
+
+Validacao focada:
+
+- 9/9 testes passaram;
+- lint focado sem erros;
+- `git diff --check` passou.
+
+Revisar textos em PT-BR no navegador. O PowerShell exibiu alguns caracteres
+acentuados de forma incorreta; confirmar se e apenas codificacao do terminal ou
+se os arquivos precisam ser salvos novamente em UTF-8.
+
+### 6.1 Reativacao exclusiva para admin global - 29/07/2026
+
+Por solicitacao da proprietaria, os quatro modulos preservados foram
+restaurados exclusivamente para administradores globais ativos:
+
+- Campanhas (`/broadcasts`);
+- Automacoes (`/automations`);
+- Fluxos (`/flows`);
+- Agentes IA (`/agents`).
+
+Controles aplicados:
+
+- os quatro links aparecem na barra lateral somente quando
+  `isPlatformAdmin` e verdadeiro;
+- cada layout valida novamente `platform_admins` no servidor;
+- as paginas mantem a verificacao cliente ja existente;
+- APIs interativas foram restauradas, mas o middleware retorna HTTP 403 para
+  usuarios comuns;
+- campanhas via API v1 mantem a verificacao de admin global propria;
+- crons continuam protegidos por `AUTOMATION_CRON_SECRET`;
+- execucoes autonomas de Fluxos, Automacoes e resposta automatica de IA
+  ignoram recursos cujo criador nao seja um admin global ativo.
+
+Verificacao:
+
+- admin global ativo confirmado: `omaestrodaia@gmail.com`;
+- typecheck aprovado;
+- lint sem erros, apenas 12 avisos preexistentes fora do escopo;
+- 76 arquivos de teste e 667 testes aprovados;
+- build local e build Vercel concluidos com 74 paginas;
+- deployment `dpl_ErvWx5pmVEektK76sDzWGMovMP4J` em estado `Ready`;
+- alias oficial `https://dominacrm.vercel.app`;
+- `/flows` sem sessao redireciona para `/login` com HTTP 307;
+- `/api/flows` sem sessao responde HTTP 401;
+- logs do deployment sem falhas de runtime apos os smoke tests.
+
+### 7. Entrada automatica de leads
+
+Arquivos criados:
+
+- `src/lib/lead-intake/types.ts`
+- `src/lib/lead-intake/validation.ts`
+- `src/lib/lead-intake/process-first-inbound.ts`
+- `src/lib/lead-intake/validation.test.ts`
+- `src/lib/lead-intake/process-first-inbound.test.ts`
+- `src/app/api/lead-intake/route.ts`
+
+Implementado:
+
+- tipos da fila;
+- validacao de paginacao;
+- classificacao individual e em lote;
+- servico para chamar `process_first_inbound_lead`;
+- GET da fila e funis;
+- POST de classificacao via `classify_lead_intake`;
+- idempotencia prevista pelos RPCs da migration.
+
+Testes focados:
+
+- 5/5 passaram.
+
+Concluido em 2026-07-29:
+
+- corrigida a tipagem de `src/lib/lead-intake/validation.ts`;
+- `processFirstInboundLead` conectado somente a primeira mensagem
+  `customer_inbound`, depois da persistencia da mensagem;
+- caminho `phone_outbound` continua retornando antes do intake;
+- criado card `Novos leads aguardando classificacao` no Painel;
+- criado modal com classificacao individual e em lote;
+- criada pagina `/lead-intake`;
+- `Lancar no funil` fica oculto na conversa quando
+  `lead_intake_enabled = true`;
+- criacao manual continua disponivel nos fluxos de contatos importados/manuais;
+- contexto de autenticacao atualizado com plano, billing e flags novas.
+
+Pendencias:
+
+- validar os RPCs em banco de teste com os cenarios de um funil, nenhum funil,
+  varios funis e retorno antes/depois de 30 dias;
+- executar teste visual autenticado do card, modal e pagina.
+
+### 8. DOMINA Mirror Completo
+
+Ainda nao foi iniciado nesta rodada.
+
+Regra aprovada:
+
+- manter o worker atual da Fabrica de Mentores intocado;
+- criar worker Railway separado, volume separado e sessoes separadas;
+- liberar envio apenas para conta de teste com as flags de beta;
+- homologar texto, midia, documentos, falha, confirmacao, reconexao,
+  persistencia, deduplicacao e multiplas contas;
+- so depois promover para clientes.
+
+Nao ativar `mirror_send_enabled` na Fabrica durante desenvolvimento.
+
+## Alteracoes anteriores ainda presentes no working tree
+
+O checkout ja estava sujo antes deste reposicionamento. Nao reverter alteracoes
+sem identificar autoria e finalidade.
+
+Entre os arquivos anteriores estao:
+
+- `Dockerfile.mirror`
+- `HANDOFF.md`
+- `src/components/pipelines/deal-card.tsx`
+- `src/components/pipelines/deal-form.tsx`
 - `src/lib/whatsapp/inbound.ts`
-
-Envio e regras:
-
-- `src/lib/whatsapp/send-message.ts`
-- `src/lib/automations/meta-send.ts`
-- `src/lib/flows/meta-send.ts`
-- `src/lib/whatsapp/broadcast-core.ts`
-- `src/app/api/whatsapp/broadcast/route.ts`
-- `src/app/api/whatsapp/config/route.ts`
-- `src/types/index.ts`
-- `src/lib/webhooks/events.ts`
-
-Banco:
-
-- `supabase/migrations/20260711142000_whatsapp_multi_provider.sql`
-- `supabase/migrations/20260711165000_baileys_mirror_provider.sql`
-
-Worker:
-
 - `workers/whatsapp-mirror/index.mts`
-- scripts `npm run mirror:dev` e `npm run mirror:start`
+- migration de unicidade de conversa;
+- testes de nomes, LID/telefone e corrida de conversa;
+- `scripts/deploy-vercel-production.ps1`.
 
-## Banco de Dados
+Essas alteracoes corrigem problemas reais do Mirror e do funil. Preserva-las.
 
-Migration criada:
+## Validacao atual
 
-- `20260711142000_whatsapp_multi_provider.sql`
-- `20260711165000_baileys_mirror_provider.sql`
+A validacao local mais recente, em 2026-07-29, apresentou:
 
-Elas estendem `whatsapp_config` para suportar:
+- `npm run typecheck`: passou;
+- `npm run lint -- --quiet`: passou sem erros, com 12 avisos preexistentes;
+- `npm test`: 76 arquivos e 661 testes passaram;
+- `npm run build`: passou, com 74 paginas estaticas geradas;
+- aviso do Next.js: convencao `middleware` depreciada em favor de `proxy`.
 
-- `provider`: `meta`, `evolution`, `zapi`, `baileys`
-- `provider_mode`: `full` ou `mirror`
-- `provider_status`
-- URL/base da API
-- instancia/id/nome
-- tokens criptografados
-- QR Code atual
-- token e URL de webhook
-- capacidades do provedor
-- indices para status, provider e webhook token
-- metadados de mensagem em `messages`: `provider`, `provider_direction`, `provider_payload`
+Banco e producao tambem foram validados em 29/07/2026:
 
-Direcoes de mensagem:
+- migration `20260728120000` aplicada e registrada no Supabase;
+- deployment final `dpl_9gvMAt9RVDAkLgHxUPbxdgbFXkDi` em estado `Ready`;
+- alias `https://dominacrm.vercel.app` confirmado;
+- `/` e `/login` responderam HTTP 200;
+- `/dashboard` e `/lead-intake` redirecionaram visitantes sem sessao;
+- `/api/lead-intake` respondeu HTTP 401 sem sessao;
+- nenhuma falha de runtime encontrada nos 30 minutos apos o deploy.
 
-- `customer_inbound`: cliente enviou mensagem.
-- `phone_outbound`: mensagem enviada pelo celular/WhatsApp Web e espelhada no CRM.
-- `crm_outbound`: mensagem enviada pelo CRM.
+### Landing comercial publicada em 29/07/2026
 
-Status em producao:
+A pagina publica foi reposicionada para abrir com o DOMINA Radar e a promessa
+de prospeccao continua, mantendo a oferta comercial transparente:
 
-- Projeto Supabase validado: `fabricadementores` (`vjzoxwufoaubofcdkauh`).
-- Historico remoto confirmou billing e Radar ja aplicados.
-- Schema remoto validado com suporte a `provider = 'baileys'` e `provider_mode = 'mirror'`.
-- Migrations `20260711142000` e `20260711165000` foram registradas no historico remoto apos verificacao de schema.
-- O endpoint publico de convite em producao acessou o Supabase corretamente.
+- destaque principal para "Leads infinitos para prospectar";
+- 100 leads validos gratuitos no cadastro e 14 dias sem cartao;
+- explicacao de que apenas lead novo, valido e com telefone consome credito;
+- fluxo Radar -> contato -> WhatsApp -> funil;
+- Essencial por R$ 37,99/mes e Completo por R$ 47,99/mes em beta controlado;
+- pacotes Radar de 100 por R$ 19,90, 300 por R$ 49,90 e 1.000 por R$ 129,90.
 
-Variaveis do DOMINA Mirror:
+Publicacao canonica:
 
-```bash
-MIRROR_WORKER_SECRET=generate-a-long-random-string
-MIRROR_SESSION_STORAGE_PATH=.mirror-sessions
-MIRROR_APP_URL=http://localhost:3002
-MIRROR_POLL_INTERVAL_MS=5000
+- deployment `dpl_4f4bwt6UUan93H5kgG3FZLC6y9oh`;
+- status Vercel `Ready`;
+- alias oficial `https://dominacrm.vercel.app`;
+- titulo, H1, preco e oferta de 100 leads confirmados no dominio oficial;
+- nenhuma falha de console ou overlay no navegador;
+- build local e build Vercel concluidos com 74 paginas.
+
+Para uma nova publicacao, executar:
+
+```powershell
+npm run typecheck
+npm run lint
+npm run test
+npm run build
 ```
 
-O worker tambem usa:
+Tambem executar testes visuais e funcionais de:
 
-```bash
-NEXT_PUBLIC_SUPABASE_URL=...
-SUPABASE_SERVICE_ROLE_KEY=...
+- `/`
+- `/login`
+- `/dashboard`
+- `/radar`
+- `/inbox`
+- `/pipelines`
+- `/billing`
+- `/lead-intake`
+- checkout e retorno do Asaas.
+
+## Ordem segura de retomada
+
+1. Ler este handoff e `git status --short`.
+2. Nao fazer pull, reset, checkout ou restore destrutivo.
+3. Finalizar saldo, extrato, pacotes e limites do Radar.
+4. Finalizar tela de assinatura e interface de checkout Asaas.
+5. CONCLUIDO em 29/07: acesso confirmado ao projeto `fabricadementores`,
+   referencia `vjzoxwufoaubofcdkauh`, pelo perfil `Aprova Med`.
+6. CONCLUIDO em 29/07: migration validada integralmente com rollback no banco
+   remoto antes da aplicacao.
+7. Configurar Asaas sandbox e testar webhooks idempotentes.
+8. CONCLUIDO em 29/07: migration aplicada no Supabase e registrada como
+   `20260728120000`.
+9. Ativar flags primeiro numa conta de teste.
+10. Executar teste visual autenticado de `/dashboard` e `/lead-intake`.
+11. Fazer smoke test sem alterar a Fabrica de Mentores.
+12. CONCLUIDO em 29/07: publicado pelo script canonico e validado em `Ready`.
+13. Ativar recursos em contas existentes de forma deliberada, nunca em massa.
+
+## Deploy Vercel - caminho obrigatorio
+
+Nunca executar `vercel deploy` diretamente deste checkout. O autor Git local
+pode ser `iacomexcelencia-rgb`, que nao pertence a equipe Vercel
+`OMaestrodaIA`, causando `Deployment Blocked`.
+
+Usar exclusivamente:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\deploy-vercel-production.ps1
 ```
 
-## Como Testar
+O script:
 
-1. Abrir:
+- valida projeto, equipe e IDs corretos;
+- cria copia temporaria sem `.git`;
+- exclui `.env`, logs, sessoes Mirror e artefatos;
+- publica no projeto `dominacrm`;
+- evita que o e-mail do commit local bloqueie a Vercel.
 
-```text
-http://localhost:3002/settings
-```
+Depois:
 
-2. Entrar em:
+- confirmar deployment `Ready`;
+- confirmar alias `https://dominacrm.vercel.app`;
+- executar smoke tests HTTP;
+- nao publicar o worker Mirror na Vercel.
 
-```text
-Configuracoes > WhatsApp
-```
+## Banco e segredos
 
-3. Testar Meta:
+- Nao versionar `.env.local`.
+- Nao registrar `SUPABASE_SERVICE_ROLE_KEY`, `MIRROR_WORKER_SECRET`,
+  `ENCRYPTION_KEY`, chaves Google ou Asaas.
+- Antes de `supabase db push`, confirmar o projeto remoto
+  `fabricadementores`.
+- Fazer migrations aditivas; nao apagar tabelas antigas nesta fase.
+- As flags devem ser a fronteira de rollout e rollback.
 
-- Aba `Oficial Meta`
-- Preencher credenciais
-- Salvar
-- Testar conexao
+## Criterio de conclusao
 
-4. Testar Evolution:
+O reposicionamento so pode ser considerado concluido quando:
 
-- Aba `Evolution`
-- Informar URL/base da Evolution
-- Informar nome da instancia
-- Informar `apikey`
-- Salvar provedor
-- Clicar em `Conectar com QR Code`
-- Ler QR no WhatsApp
-- Consultar status
-
-5. Testar Z-API:
-
-- Aba `Z-API`
-- Informar URL/base
-- Informar ID da instancia
-- Informar token da instancia
-- Informar Client-Token
-- Salvar provedor
-- Clicar em `Conectar com QR Code`
-- Ler QR no WhatsApp
-- Consultar status
-
-6. Testar DOMINA Mirror:
-
-- Aba `DOMINA Mirror`
-- Clicar em `Ativar espelhamento`
-- Rodar o worker em outro terminal:
-
-```bash
-npm run mirror:dev
-```
-
-- Clicar em `Conectar com QR Code`
-- Ler o QR pelo WhatsApp em `Aparelhos conectados`
-- Receber mensagem e confirmar criacao de contato/conversa
-- Enviar resposta pelo celular e confirmar badge `Enviada pelo WhatsApp`
-- Tentar enviar pelo CRM e confirmar bloqueio de somente leitura
-- Atribuir a conversa a um responsavel, clicar em `Lancar no funil`, criar a oportunidade e confirmar que o responsavel foi herdado no card do funil.
-
-## Endpoints Implementados
-
-Configuracao:
-
-- `GET /api/whatsapp/providers`
-- `POST /api/whatsapp/providers`
-
-QR/status:
-
-- `POST /api/whatsapp/providers/connect`
-- `GET /api/whatsapp/providers/status`
-- `POST /api/whatsapp/providers/disconnect`
-
-Webhooks:
-
-- `POST /api/whatsapp/webhook/evolution?token=...`
-- `POST /api/whatsapp/webhook/zapi?token=...`
-- `POST /api/whatsapp/mirror/events` protegido por `MIRROR_WORKER_SECRET`
-
-Meta continua em:
-
-- `GET/POST/DELETE /api/whatsapp/config`
-- `GET/POST /api/whatsapp/webhook`
-
-## Desempenho Local E Navegacao
-
-- O indicador `Compiling / Rendering` do Next foi desativado no ambiente de desenvolvimento. Erros reais e overlays continuam visiveis.
-- O indicador era exclusivo do `next dev`; ele nao aparece no build de producao.
-- As rotas principais agora sao preparadas sequencialmente em segundo plano depois do login, somente no desenvolvimento. Isso reduz a espera na primeira troca entre modulos sem afetar a producao.
-- O middleware passou a validar a sessao com `getClaims()` e a carregar perfil + assinatura em uma unica consulta relacional.
-- Antes da otimizacao, a primeira compilacao local de algumas paginas levou de 16 a 29 segundos. Na verificacao posterior, Fluxos abriu em cerca de 1,4 s na primeira visita e Contatos em cerca de 0,6 s.
-- O repositorio continua dentro do OneDrive. A sincronizacao pode aumentar o tempo de leitura e escrita do cache do Next; para desenvolvimento ainda mais rapido, a melhoria estrutural futura e mover uma copia de trabalho para uma pasta local fora do OneDrive.
-
-## Correcao De Telefones No DOMINA Mirror
-
-- O Baileys pode identificar conversas diretas por um `LID` privado do WhatsApp em vez do telefone. O worker antigo removia apenas o sufixo `@lid` e acabava cadastrando esse codigo como telefone.
-- O worker agora prioriza o JID alternativo com telefone e, quando ele nao existe no evento, consulta a tabela persistida `LID -> telefone` do proprio Baileys.
-- Um `LID` sem mapeamento deixou de ser aceito como telefone; a mensagem e ignorada com log de diagnostico para evitar contaminar contatos.
-- Numeros moveis brasileiros devolvidos no formato legado de oito digitos recebem o nono digito somente nas faixas moveis, sem alterar telefones fixos ou outros paises.
-- Os contatos existentes de Suzy Diniz e Ale foram corrigidos no Supabase sem recriar os registros, preservando conversas, responsaveis e oportunidades vinculadas.
-
-## Limites Conhecidos Desta Entrega
-
-- Evolution e Z-API foram implementados contra as rotas documentadas, mas ainda nao foram validados com instancias reais.
-- DOMINA Mirror foi implementado como arquitetura local/worker e ja foi validado localmente com WhatsApp real escaneando o QR.
-- O envio por Evolution/Z-API foi liberado para mensagens de texto 1:1.
-- O envio por Baileys/DOMINA Mirror esta propositalmente bloqueado.
-- Midias, botoes/listas interativas, templates oficiais e campanhas continuam dependentes da Meta.
-- O parsing de webhook das alternativas e tolerante a formatos comuns, mas pode precisar de ajuste fino depois do primeiro payload real de cada provedor.
-- Em producao, DOMINA Mirror precisa rodar em Railway, Render, Fly.io, VPS, Docker ou outro servico persistente; Vercel/Next sozinho nao mantem a sessao WhatsApp Web viva.
-
-## Proximos Passos Recomendados
-
-1. Aplicar a migration no Supabase.
-2. Configurar uma instancia real da Evolution ou Z-API.
-3. Gerar QR pelo DOMINA e conectar um WhatsApp de teste.
-4. Enviar uma mensagem recebida para confirmar criacao de contato, conversa e mensagem.
-5. Responder pela caixa de entrada para confirmar envio pelo provedor ativo.
-6. Ajustar normalizadores com base nos payloads reais recebidos.
-7. Decidir onde hospedar o worker persistente em producao.
-8. Depois de validar localmente, publicar no GitHub/Vercel pelo fluxo habitual.
-
-## 22/07/2026 - Criterios De Qualidade Dos Leads
-
-- O funil agora trata qualificacao e desqualificacao como eventos auditaveis, com criterio obrigatorio selecionado em lista suspensa.
-- `Marcar como perdido` move automaticamente o negocio para a etapa `Desqualificados`, mantem o status `lost` e preserva o card visivel no funil.
-- `Qualificar` move o negocio para a etapa `Qualificado`, mantendo o status aberto para continuidade comercial.
-- Ao reabrir um negocio perdido, o sistema restaura a etapa anterior sempre que ela estiver registrada.
-- Administradores da conta podem criar, ativar e desativar criterios em `Funis > Criterios`. Criterios padrao foram criados para todas as contas existentes e tambem serao criados para contas novas.
-- `Funis > Qualidade dos leads` apresenta totais e distribuicao por criterio, permite escolher periodo e exportar CSV.
-- O relatorio diario usa o dia anterior no fuso `America/Fortaleza` e esta agendado para 08:00 pelo Vercel Cron em `/api/reports/lead-quality/cron`.
-- A migration `20260722180000_deal_outcome_criteria.sql` foi aplicada e auditada no Supabase de producao.
-- O segredo `CRON_SECRET` foi configurado na Vercel. Para ativar a entrega diaria por e-mail ainda e necessario configurar `RESEND_API_KEY` e `LEAD_QUALITY_FROM_EMAIL` com um remetente validado no Resend e habilitar os destinatarios no modal do relatorio.
-- O quadro do funil usa colunas fixas e rolagem horizontal visivel no desktop quando houver muitas etapas.
-- Os botoes de status do negocio possuem dimensoes uniformes; o botao de perda foi realinhado.
-- Validacao concluida: `npm run typecheck`, `npm test` (609 testes), `npm run lint` sem erros e `npm run build`.
-
-## 22/07/2026 - Segunda Carga De Bases Da Fabrica De Mentores
-
-- Foram processadas quatro novas origens: `5º EDIÇÃO VENDAS MARÇO 24`, `EASY CONECTE-SE 2024`, `SERGIPE SUMMIT DEZEMBRO 2024` e o relatório consolidado da primeira importação.
-- O telefone normalizado continuou sendo a identidade única. Contatos repetidos não foram duplicados; receberam apenas as novas etiquetas correspondentes.
-- A etapa inicial, que havia sido renomeada para `Carteira de Contados `, foi normalizada para `Base de Contatos`, preservando os 697 negócios que já estavam nela.
-- A simulação encontrou 417 contatos novos e 3 contatos existentes com campos vazios que poderiam ser completados sem sobrescrever dados manuais.
-- Resultado final em produção: 1.114 contatos, 1.114 negócios e 1.114 negócios na etapa `Base de Contatos`.
-- Vínculos auditados das quatro etiquetas: 1.223 no total, sendo 107 da 5ª Edição, 208 do Easy, 211 do Sergipe Summit e 697 da etiqueta da importação anterior.
-- Foram ignorados 43 registros sem telefone e 13 telefones estruturalmente inválidos; ambos ficaram documentados no relatório local da carga.
-- O importador foi ajustado para validar que somente negócios novos entram na etapa inicial, sem exigir que oportunidades eventualmente movimentadas em reexecuções retornem para `Base de Contatos`.
-- Nenhuma planilha, arquivo preparado, relatório com PII ou contato foi versionado no GitHub.
+- migration aplicada e validada;
+- trial concede exatamente 100 uma unica vez;
+- ciclo ativo concede 20 sem acumulacao;
+- duplicados e telefones invalidos nao consomem;
+- pacote pago concede saldo uma unica vez;
+- quarto membro e bloqueado;
+- modulos antigos somem e APIs retornam indisponivel;
+- um funil cria oportunidade automaticamente;
+- varios funis criam uma unica pendencia;
+- classificacao individual e em lote e idempotente;
+- Fabrica de Mentores e Mirror atual continuam funcionando;
+- typecheck, lint, testes, build e smoke tests passam;
+- producao fica `Ready` no dominio oficial.

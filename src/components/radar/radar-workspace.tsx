@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   DndContext,
   PointerSensor,
@@ -29,6 +30,8 @@ import {
   Plus,
   Radar,
   RefreshCw,
+  Coins,
+  History,
   Search,
   Sparkles,
   Target,
@@ -497,7 +500,7 @@ export function RadarWorkspace() {
     }
   }
 
-  if (loading && !snapshot) {
+  if (!snapshot) {
     return <RadarSkeleton />;
   }
 
@@ -566,6 +569,68 @@ export function RadarWorkspace() {
           hint="Próximos retornos pendentes"
         />
       </div>
+
+      {snapshot.credits.enabled ? (
+        <Card
+          className={cn(
+            snapshot.credits.lowBalance &&
+              "border-amber-500/30 bg-amber-500/5 ring-amber-500/20",
+          )}
+        >
+          <CardContent className="flex flex-col gap-4 pt-4 lg:flex-row lg:items-center">
+            <div className="flex flex-1 items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Coins className="size-5" />
+              </span>
+              <div>
+                <p className="text-sm text-muted-foreground">Saldo do Radar</p>
+                <p className="text-2xl font-semibold">
+                  {snapshot.credits.balance ?? 0} créditos
+                </p>
+                {snapshot.credits.lowBalance ? (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    Saldo baixo. Recarregue para não interromper a prospecção.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            <details className="group">
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium">
+                <History className="size-4" />
+                Ver extrato
+              </summary>
+              <div className="mt-3 max-h-52 min-w-72 space-y-2 overflow-y-auto">
+                {snapshot.credits.ledger.length ? (
+                  snapshot.credits.ledger.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="flex justify-between gap-4 border-b border-border pb-2 text-xs"
+                    >
+                      <span>
+                        {creditEventLabel(entry.eventType)}
+                        <span className="block text-muted-foreground">
+                          {new Date(entry.createdAt).toLocaleString("pt-BR")}
+                        </span>
+                      </span>
+                      <strong className={entry.creditDelta >= 0 ? "text-emerald-600" : "text-destructive"}>
+                        {entry.creditDelta > 0 ? "+" : ""}
+                        {entry.creditDelta}
+                      </strong>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Nenhuma movimentação registrada.
+                  </p>
+                )}
+              </div>
+            </details>
+            <Button render={<Link href="/billing?product=radar_100" />}>
+              Adicionar créditos
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-3 lg:grid-cols-[1fr_auto]">
         <div className="flex flex-wrap gap-2 rounded-lg border border-border bg-card p-1">
@@ -756,7 +821,11 @@ function AutomaticSearchPanel({
               id="radar-count"
               type="number"
               min={1}
-              max={60}
+              max={
+                snapshot?.credits.enabled
+                  ? Math.max(1, Math.min(60, snapshot.credits.balance ?? 0))
+                  : 60
+              }
               value={form.targetCount}
               onChange={(event) =>
                 setForm({
@@ -770,7 +839,11 @@ function AutomaticSearchPanel({
             <Button
               size="lg"
               onClick={onSubmit}
-              disabled={submitting}
+              disabled={
+                submitting ||
+                (snapshot?.credits.enabled &&
+                  (snapshot.credits.balance ?? 0) <= 0)
+              }
               className="w-full lg:w-auto"
             >
               {submitting ? (
@@ -825,6 +898,18 @@ function QuickUseCase({
       <p className="mt-1 text-xs text-muted-foreground">{niche}</p>
     </button>
   );
+}
+
+function creditEventLabel(event: RadarSnapshot["credits"]["ledger"][number]["eventType"]) {
+  return {
+    grant: "Créditos concedidos",
+    reserve: "Reserva para pesquisa",
+    consume: "Leads entregues",
+    release: "Reserva devolvida",
+    expire: "Créditos expirados",
+    refund: "Estorno",
+    adjustment: "Ajuste",
+  }[event];
 }
 
 function ManualAndImportPanel({

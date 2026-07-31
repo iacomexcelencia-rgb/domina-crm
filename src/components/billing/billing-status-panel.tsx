@@ -96,7 +96,7 @@ export function BillingStatusPanel() {
                 : account.billing_period === "monthly"
                   ? "Mensal"
                   : account.billing_status === "trialing"
-                    ? "30 dias gratis"
+                    ? "14 dias grátis"
                     : "Manual"}
             </p>
           </div>

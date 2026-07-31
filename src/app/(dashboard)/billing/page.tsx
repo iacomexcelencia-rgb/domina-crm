@@ -1,6 +1,7 @@
 "use client";
 
 import { BillingStatusPanel } from "@/components/billing/billing-status-panel";
+import { CheckoutPanel } from "@/components/billing/checkout-panel";
 
 export default function BillingPage() {
   return (
@@ -15,6 +16,9 @@ export default function BillingPage() {
       </div>
       <div className="mt-6">
         <BillingStatusPanel />
+      </div>
+      <div className="mt-6">
+        <CheckoutPanel />
       </div>
     </div>
   );

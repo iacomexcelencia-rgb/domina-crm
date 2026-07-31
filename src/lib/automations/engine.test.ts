@@ -8,10 +8,15 @@ const h = vi.hoisted(() => ({
     ownedCustomField: null as { id: string } | null,
     automations: [] as Record<string, unknown>[],
     steps: [] as Record<string, unknown>[],
+    platformAdminUserIds: new Set(["u1"]),
     fromCalls: [] as string[],
     updateCalls: [] as { table: string; filters: [string, string, unknown][] }[],
     upsertCalls: [] as { table: string; payload: unknown }[],
   },
+}));
+
+vi.mock("@/lib/product-access/platform-admin-runtime", () => ({
+  loadActivePlatformAdminUserIds: vi.fn(async () => h.state.platformAdminUserIds),
 }));
 
 vi.mock("./admin-client", () => {
@@ -104,12 +109,29 @@ beforeEach(() => {
   h.state.ownedCustomField = null;
   h.state.automations = [];
   h.state.steps = [];
+  h.state.platformAdminUserIds = new Set(["u1"]);
   h.state.fromCalls = [];
   h.state.updateCalls = [];
   h.state.upsertCalls = [];
 });
 
 describe("runAutomationsForTrigger — tenant isolation", () => {
+  it("does not execute automations created by a regular user", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [updateStep()];
+    h.state.platformAdminUserIds = new Set();
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: {},
+    });
+
+    expect(h.state.updateCalls).toHaveLength(0);
+  });
+
   it("refuses to dispatch when the contact is not in the account (GHSA-63cv-2c49-m5v3)", async () => {
     // Ownership lookup returns nothing — the contact belongs to another tenant.
     h.state.owned = null;

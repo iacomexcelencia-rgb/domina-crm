@@ -1,11 +1,12 @@
-import { runAutomationsForTrigger } from '@/lib/automations/engine'
-import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
-import { dispatchInboundToFlows } from '@/lib/flows/engine'
-import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
-import { normalizePhone } from '@/lib/whatsapp/phone-utils'
-import type { WhatsAppProvider } from '@/lib/whatsapp/providers'
+import { runAutomationsForTrigger } from '@/lib/automations/engine';
+import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply';
+import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { dispatchInboundToFlows } from '@/lib/flows/engine';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { processFirstInboundLead } from '@/lib/lead-intake/process-first-inbound';
+import { dispatchWebhookEvent } from '@/lib/webhooks/deliver';
+import { normalizePhone } from '@/lib/whatsapp/phone-utils';
+import type { WhatsAppProvider } from '@/lib/whatsapp/providers';
 
 const ALLOWED_CONTENT_TYPES = new Set([
   'text',
@@ -16,58 +17,64 @@ const ALLOWED_CONTENT_TYPES = new Set([
   'location',
   'template',
   'interactive',
-])
+]);
 
 export interface NormalizedInboundMessage {
-  provider: Exclude<WhatsAppProvider, 'meta'> | 'meta'
-  providerMode?: 'full' | 'mirror'
-  direction?: 'customer_inbound' | 'phone_outbound' | 'crm_outbound'
-  accountId: string
-  configOwnerUserId: string
-  providerMessageId: string
-  from: string
-  contactName?: string | null
-  timestamp?: string | number | null
-  type: string
-  text?: string | null
-  mediaUrl?: string | null
-  interactiveReplyId?: string | null
-  raw?: unknown
+  provider: Exclude<WhatsAppProvider, 'meta'> | 'meta';
+  providerMode?: 'full' | 'mirror';
+  direction?: 'customer_inbound' | 'phone_outbound' | 'crm_outbound';
+  accountId: string;
+  configOwnerUserId: string;
+  providerMessageId: string;
+  from: string;
+  contactName?: string | null;
+  contactNameSource?: 'peer_profile' | 'address_book' | null;
+  providerAccountName?: string | null;
+  timestamp?: string | number | null;
+  type: string;
+  text?: string | null;
+  mediaUrl?: string | null;
+  interactiveReplyId?: string | null;
+  raw?: unknown;
 }
 
 type ContactRow = {
-  id: string
-  name?: string | null
-  phone?: string | null
-}
+  id: string;
+  name?: string | null;
+  phone?: string | null;
+};
 
 interface ContactOutcome {
-  contact: ContactRow
-  wasCreated: boolean
+  contact: ContactRow;
+  wasCreated: boolean;
 }
 
 export async function handleNormalizedInboundMessage(
-  message: NormalizedInboundMessage,
+  message: NormalizedInboundMessage
 ): Promise<void> {
-  const senderPhone = normalizePhone(message.from)
-  if (!senderPhone) return
+  const senderPhone = normalizePhone(message.from);
+  if (!senderPhone) return;
 
   const contactOutcome = await findOrCreateContact(
     message.accountId,
     message.configOwnerUserId,
     senderPhone,
-    message.contactName || senderPhone,
-  )
-  if (!contactOutcome) return
-  const contactRecord = contactOutcome.contact
+    message.contactName,
+    {
+      contactNameSource: message.contactNameSource,
+      providerAccountName: message.providerAccountName,
+    }
+  );
+  if (!contactOutcome) return;
+  const contactRecord = contactOutcome.contact;
 
   const convResult = await findOrCreateConversation(
     message.accountId,
     message.configOwnerUserId,
-    contactRecord.id,
-  )
-  if (!convResult) return
-  const conversation = convResult.conversation
+    contactRecord.id
+  );
+  if (!convResult) return;
+  const conversation = convResult.conversation;
 
   if (convResult.created) {
     await dispatchWebhookEvent(
@@ -77,18 +84,18 @@ export async function handleNormalizedInboundMessage(
       {
         conversation_id: conversation.id,
         contact_id: contactRecord.id,
-      },
-    )
+      }
+    );
   }
 
   const contentType = ALLOWED_CONTENT_TYPES.has(message.type)
     ? message.type
     : message.mediaUrl
       ? 'document'
-      : 'text'
-  const createdAt = normalizeProviderTimestamp(message.timestamp)
-  const contentText = message.text || null
-  const direction = message.direction || 'customer_inbound'
+      : 'text';
+  const createdAt = normalizeProviderTimestamp(message.timestamp);
+  const contentText = message.text || null;
+  const direction = message.direction || 'customer_inbound';
 
   if (direction === 'phone_outbound') {
     await persistPhoneOutboundMessage({
@@ -98,35 +105,37 @@ export async function handleNormalizedInboundMessage(
       contentType,
       contentText,
       createdAt,
-    })
-    return
+    });
+    return;
   }
 
   const { count: priorCustomerMsgCount } = await supabaseAdmin()
     .from('messages')
     .select('id', { count: 'exact', head: true })
     .eq('conversation_id', conversation.id)
-    .eq('sender_type', 'customer')
-  const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
+    .eq('sender_type', 'customer');
+  const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0;
 
-  const { error: msgError } = await supabaseAdmin().from('messages').insert({
-    conversation_id: conversation.id,
-    sender_type: 'customer',
-    content_type: contentType,
-    content_text: contentText,
-    media_url: message.mediaUrl || null,
-    message_id: message.providerMessageId,
-    status: 'delivered',
-    created_at: createdAt,
-    interactive_reply_id: message.interactiveReplyId || null,
-    provider: message.provider,
-    provider_direction: 'customer_inbound',
-    provider_payload: message.raw || null,
-  })
+  const { error: msgError } = await supabaseAdmin()
+    .from('messages')
+    .insert({
+      conversation_id: conversation.id,
+      sender_type: 'customer',
+      content_type: contentType,
+      content_text: contentText,
+      media_url: message.mediaUrl || null,
+      message_id: message.providerMessageId,
+      status: 'delivered',
+      created_at: createdAt,
+      interactive_reply_id: message.interactiveReplyId || null,
+      provider: message.provider,
+      provider_direction: 'customer_inbound',
+      provider_payload: message.raw || null,
+    });
 
   if (msgError) {
-    console.error('[whatsapp/inbound] error inserting message:', msgError)
-    return
+    console.error('[whatsapp/inbound] error inserting message:', msgError);
+    return;
   }
 
   await supabaseAdmin()
@@ -137,9 +146,19 @@ export async function handleNormalizedInboundMessage(
       unread_count: (conversation.unread_count || 0) + 1,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', conversation.id)
+    .eq('id', conversation.id);
 
-  await flagBroadcastReplyIfAny(message.accountId, contactRecord.id)
+  await flagBroadcastReplyIfAny(message.accountId, contactRecord.id);
+
+  if (isFirstInboundMessage) {
+    await processFirstInboundLead(supabaseAdmin(), {
+      accountId: message.accountId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      messageText: contentText,
+      ownerUserId: message.configOwnerUserId,
+    });
+  }
 
   if (message.providerMode === 'mirror') {
     await dispatchWebhookEvent(
@@ -154,9 +173,9 @@ export async function handleNormalizedInboundMessage(
         provider_mode: 'mirror',
         content_type: contentType,
         text: contentText,
-      },
-    )
-    return
+      }
+    );
+    return;
   }
 
   const flowResult = await dispatchInboundToFlows({
@@ -177,22 +196,24 @@ export async function handleNormalizedInboundMessage(
           meta_message_id: message.providerMessageId,
         },
     isFirstInboundMessage,
-  })
+  });
 
-  const flowConsumed = flowResult.consumed
-  const inboundText = contentText ?? ''
+  const flowConsumed = flowResult.consumed;
+  const inboundText = contentText ?? '';
   const automationTriggers: (
     | 'new_contact_created'
     | 'first_inbound_message'
     | 'new_message_received'
     | 'keyword_match'
-  )[] = []
+  )[] = [];
 
   if (!flowConsumed) {
-    automationTriggers.push('new_message_received', 'keyword_match')
+    automationTriggers.push('new_message_received', 'keyword_match');
   }
-  if (contactOutcome.wasCreated) automationTriggers.unshift('new_contact_created')
-  if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
+  if (contactOutcome.wasCreated)
+    automationTriggers.unshift('new_contact_created');
+  if (isFirstInboundMessage)
+    automationTriggers.unshift('first_inbound_message');
 
   for (const triggerType of automationTriggers) {
     runAutomationsForTrigger({
@@ -203,7 +224,7 @@ export async function handleNormalizedInboundMessage(
         message_text: inboundText,
         conversation_id: conversation.id,
       },
-    }).catch((err) => console.error('[automations] dispatch failed:', err))
+    }).catch((err) => console.error('[automations] dispatch failed:', err));
   }
 
   if (!flowConsumed && !message.interactiveReplyId && inboundText.trim()) {
@@ -212,7 +233,7 @@ export async function handleNormalizedInboundMessage(
       conversationId: conversation.id,
       contactId: contactRecord.id,
       configOwnerUserId: message.configOwnerUserId,
-    })
+    });
   }
 
   await dispatchWebhookEvent(
@@ -226,39 +247,50 @@ export async function handleNormalizedInboundMessage(
       provider: message.provider,
       content_type: contentType,
       text: contentText,
-    },
-  )
+    }
+  );
 }
 
 async function persistPhoneOutboundMessage(args: {
-  message: NormalizedInboundMessage
-  contactId: string
-  conversationId: string
-  contentType: string
-  contentText: string | null
-  createdAt: string
+  message: NormalizedInboundMessage;
+  contactId: string;
+  conversationId: string;
+  contentType: string;
+  contentText: string | null;
+  createdAt: string;
 }) {
-  const { message, contactId, conversationId, contentType, contentText, createdAt } =
-    args
+  const {
+    message,
+    contactId,
+    conversationId,
+    contentType,
+    contentText,
+    createdAt,
+  } = args;
 
-  const { error: msgError } = await supabaseAdmin().from('messages').insert({
-    conversation_id: conversationId,
-    sender_type: 'agent',
-    content_type: contentType,
-    content_text: contentText,
-    media_url: message.mediaUrl || null,
-    message_id: message.providerMessageId,
-    status: 'delivered',
-    created_at: createdAt,
-    interactive_reply_id: message.interactiveReplyId || null,
-    provider: message.provider,
-    provider_direction: 'phone_outbound',
-    provider_payload: message.raw || null,
-  })
+  const { error: msgError } = await supabaseAdmin()
+    .from('messages')
+    .insert({
+      conversation_id: conversationId,
+      sender_type: 'agent',
+      content_type: contentType,
+      content_text: contentText,
+      media_url: message.mediaUrl || null,
+      message_id: message.providerMessageId,
+      status: 'delivered',
+      created_at: createdAt,
+      interactive_reply_id: message.interactiveReplyId || null,
+      provider: message.provider,
+      provider_direction: 'phone_outbound',
+      provider_payload: message.raw || null,
+    });
 
   if (msgError) {
-    console.error('[whatsapp/inbound] error inserting mirrored outbound:', msgError)
-    return
+    console.error(
+      '[whatsapp/inbound] error inserting mirrored outbound:',
+      msgError
+    );
+    return;
   }
 
   await supabaseAdmin()
@@ -268,7 +300,7 @@ async function persistPhoneOutboundMessage(args: {
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .eq('id', conversationId)
+    .eq('id', conversationId);
 
   await dispatchWebhookEvent(
     supabaseAdmin(),
@@ -282,33 +314,35 @@ async function persistPhoneOutboundMessage(args: {
       provider_mode: message.providerMode || 'mirror',
       content_type: contentType,
       text: contentText,
-    },
-  )
+    }
+  );
 }
 
 export async function handleProviderStatusUpdate(args: {
-  providerMessageId: string
-  status: string
+  providerMessageId: string;
+  status: string;
 }): Promise<void> {
   await supabaseAdmin()
     .from('messages')
     .update({ status: args.status })
-    .eq('message_id', args.providerMessageId)
+    .eq('message_id', args.providerMessageId);
 }
 
 function normalizeProviderTimestamp(value: string | number | null | undefined) {
-  if (!value) return new Date().toISOString()
+  if (!value) return new Date().toISOString();
   if (typeof value === 'number') {
-    return new Date(value > 9999999999 ? value : value * 1000).toISOString()
+    return new Date(value > 9999999999 ? value : value * 1000).toISOString();
   }
-  const asNumber = Number(value)
+  const asNumber = Number(value);
   if (Number.isFinite(asNumber)) {
-    return new Date(asNumber > 9999999999 ? asNumber : asNumber * 1000).toISOString()
+    return new Date(
+      asNumber > 9999999999 ? asNumber : asNumber * 1000
+    ).toISOString();
   }
-  const parsed = new Date(value)
+  const parsed = new Date(value);
   return Number.isNaN(parsed.getTime())
     ? new Date().toISOString()
-    : parsed.toISOString()
+    : parsed.toISOString();
 }
 
 async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
@@ -320,9 +354,9 @@ async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
       .eq('broadcasts.account_id', accountId)
       .in('status', ['sent', 'delivered', 'read'])
       .order('created_at', { ascending: false })
-      .limit(1)
+      .limit(1);
 
-    if (error || !recs || recs.length === 0) return
+    if (error || !recs || recs.length === 0) return;
 
     await supabaseAdmin()
       .from('broadcast_recipients')
@@ -330,9 +364,9 @@ async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
         status: 'replied',
         replied_at: new Date().toISOString(),
       })
-      .eq('id', recs[0].id)
+      .eq('id', recs[0].id);
   } catch (err) {
-    console.error('[whatsapp/inbound] flagBroadcastReplyIfAny failed:', err)
+    console.error('[whatsapp/inbound] flagBroadcastReplyIfAny failed:', err);
   }
 }
 
@@ -340,22 +374,35 @@ async function findOrCreateContact(
   accountId: string,
   configOwnerUserId: string,
   phone: string,
-  name: string,
+  name: string | null | undefined,
+  options: {
+    contactNameSource?: NormalizedInboundMessage['contactNameSource'];
+    providerAccountName?: string | null;
+  } = {}
 ): Promise<ContactOutcome | null> {
   const existingContact = await findExistingContact(
     supabaseAdmin(),
     accountId,
-    phone,
-  )
+    phone
+  );
 
   if (existingContact) {
-    if (name && name !== existingContact.name) {
+    if (
+      shouldUpdateAutomaticContactName({
+        currentName: existingContact.name,
+        suggestedName: name,
+        phone,
+        contactNameSource: options.contactNameSource,
+        providerAccountName: options.providerAccountName,
+      })
+    ) {
       await supabaseAdmin()
         .from('contacts')
-        .update({ name, updated_at: new Date().toISOString() })
-        .eq('id', existingContact.id)
+        .update({ name: name!.trim(), updated_at: new Date().toISOString() })
+        .eq('id', existingContact.id);
+      existingContact.name = name!.trim();
     }
-    return { contact: existingContact as ContactRow, wasCreated: false }
+    return { contact: existingContact as ContactRow, wasCreated: false };
   }
 
   const { data: newContact, error: createError } = await supabaseAdmin()
@@ -364,37 +411,82 @@ async function findOrCreateContact(
       account_id: accountId,
       user_id: configOwnerUserId,
       phone,
-      name: name || phone,
+      name: name?.trim() || phone,
     })
     .select()
-    .single()
+    .single();
 
   if (createError) {
     if (isUniqueViolation(createError)) {
-      const raced = await findExistingContact(supabaseAdmin(), accountId, phone)
-      if (raced) return { contact: raced as ContactRow, wasCreated: false }
+      const raced = await findExistingContact(
+        supabaseAdmin(),
+        accountId,
+        phone
+      );
+      if (raced) return { contact: raced as ContactRow, wasCreated: false };
     }
-    console.error('[whatsapp/inbound] error creating contact:', createError)
-    return null
+    console.error('[whatsapp/inbound] error creating contact:', createError);
+    return null;
   }
 
-  return { contact: newContact as ContactRow, wasCreated: true }
+  return { contact: newContact as ContactRow, wasCreated: true };
 }
 
-async function findOrCreateConversation(
+export function shouldUpdateAutomaticContactName(args: {
+  currentName: string | null | undefined;
+  suggestedName: string | null | undefined;
+  phone: string;
+  contactNameSource?: NormalizedInboundMessage['contactNameSource'];
+  providerAccountName?: string | null;
+}) {
+  const currentName = args.currentName?.trim() || '';
+  const suggestedName = args.suggestedName?.trim() || '';
+  if (!suggestedName || suggestedName === currentName) return false;
+
+  const normalizedPhone = normalizePhone(args.phone);
+  const currentAsPhone = normalizePhone(currentName);
+  const isPhonePlaceholder =
+    !currentName ||
+    Boolean(
+      normalizedPhone && currentAsPhone && normalizedPhone === currentAsPhone
+    );
+
+  if (isPhonePlaceholder) return true;
+
+  const providerAccountName = args.providerAccountName?.trim();
+  const currentIsProviderAccount =
+    Boolean(providerAccountName) &&
+    currentName.localeCompare(providerAccountName!, undefined, {
+      sensitivity: 'accent',
+    }) === 0;
+
+  const hasTrustedPeerName =
+    args.contactNameSource === 'address_book' ||
+    args.contactNameSource === 'peer_profile';
+
+  return hasTrustedPeerName && currentIsProviderAccount;
+}
+
+export async function findOrCreateConversation(
   accountId: string,
   configOwnerUserId: string,
-  contactId: string,
+  contactId: string
 ) {
-  const { data: existing, error: findError } = await supabaseAdmin()
-    .from('conversations')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('contact_id', contactId)
-    .single()
+  const findExisting = async () =>
+    supabaseAdmin()
+      .from('conversations')
+      .select('*')
+      .eq('account_id', accountId)
+      .eq('contact_id', contactId)
+      .maybeSingle();
 
-  if (!findError && existing) {
-    return { conversation: existing, created: false }
+  const { data: existing, error: findError } = await findExisting();
+  if (findError) {
+    console.error('[whatsapp/inbound] error finding conversation:', findError);
+    return null;
+  }
+  if (existing) {
+    return { conversation: existing, created: false };
   }
 
   const { data: newConv, error: createError } = await supabaseAdmin()
@@ -405,12 +497,24 @@ async function findOrCreateConversation(
       contact_id: contactId,
     })
     .select()
-    .single()
+    .single();
 
   if (createError) {
-    console.error('[whatsapp/inbound] error creating conversation:', createError)
-    return null
+    // Text and media events from the same WhatsApp sync can arrive in
+    // parallel. The database unique key elects one creator; every racing
+    // request reuses the conversation that won instead of fragmenting chat.
+    if (isUniqueViolation(createError)) {
+      const { data: raced, error: raceFindError } = await findExisting();
+      if (!raceFindError && raced) {
+        return { conversation: raced, created: false };
+      }
+    }
+    console.error(
+      '[whatsapp/inbound] error creating conversation:',
+      createError
+    );
+    return null;
   }
 
-  return { conversation: newConv, created: true }
+  return { conversation: newConv, created: true };
 }

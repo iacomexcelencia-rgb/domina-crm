@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { loadActivePlatformAdminUserIds } from "@/lib/product-access/platform-admin-runtime";
 import {
   type CollectInputNodeConfig,
   type ConditionNodeConfig,
@@ -313,6 +314,7 @@ async function findEntryFlow(
   accountId: string,
   message: ParsedInbound,
   isFirstInbound: boolean,
+  platformAdminUserIds: Set<string>,
 ): Promise<FlowRow | null> {
   // Only text messages can match an entry trigger. Interactive replies
   // are responses to existing prompts; they never start a new flow.
@@ -331,6 +333,7 @@ async function findEntryFlow(
 
   const typed = flows as FlowRow[];
   for (const flow of typed) {
+    if (!platformAdminUserIds.has(flow.user_id)) continue;
     if (flow.trigger_type === "keyword") {
       if (matchesKeywordTrigger(
         message.text,
@@ -831,6 +834,11 @@ export async function dispatchInboundToFlows(
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
   try {
+    const platformAdminUserIds = await loadActivePlatformAdminUserIds(db);
+    if (platformAdminUserIds.size === 0) {
+      return { consumed: false, outcome: "no_match" };
+    }
+
     const activeRun = await loadActiveRunForContact(
       db,
       input.accountId,
@@ -841,6 +849,10 @@ export async function dispatchInboundToFlows(
     // contact. For new runs, the partial unique index catches duplicate
     // starts at INSERT time.
     if (activeRun) {
+      if (!platformAdminUserIds.has(activeRun.user_id)) {
+        return { consumed: false, outcome: "no_match" };
+      }
+
       const dupe = await isDuplicateInbound(
         db,
         input.accountId,
@@ -866,6 +878,7 @@ export async function dispatchInboundToFlows(
       input.accountId,
       input.message,
       input.isFirstInboundMessage,
+      platformAdminUserIds,
     );
     if (!flow || !flow.entry_node_id) {
       return { consumed: false, outcome: "no_match" };

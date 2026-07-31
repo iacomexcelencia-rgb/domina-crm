@@ -16,6 +16,7 @@ import type {
 } from '@/types'
 import { supabaseAdmin } from './admin-client'
 import { engineSendText, engineSendTemplate } from './meta-send'
+import { loadActivePlatformAdminUserIds } from '@/lib/product-access/platform-admin-runtime'
 
 // ------------------------------------------------------------
 // Public API
@@ -95,7 +96,11 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
     }
     if (!automations || automations.length === 0) return
 
+    const platformAdminUserIds = await loadActivePlatformAdminUserIds(db)
+    if (platformAdminUserIds.size === 0) return
+
     for (const automation of automations as Automation[]) {
+      if (!platformAdminUserIds.has(automation.user_id)) continue
       if (!triggerMatches(automation, input.context)) continue
       try {
         await executeAutomation(automation, input)

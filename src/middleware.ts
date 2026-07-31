@@ -112,6 +112,7 @@ export async function middleware(request: NextRequest) {
     '/agents',
     '/notifications',
     '/billing',
+    '/lead-intake',
     '/admin',
   ]
   if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
@@ -125,6 +126,7 @@ export async function middleware(request: NextRequest) {
     '/api/ai',
     '/api/automations',
     '/api/flows',
+    '/api/lead-intake',
     '/api/platform',
     '/api/radar',
     '/api/whatsapp',

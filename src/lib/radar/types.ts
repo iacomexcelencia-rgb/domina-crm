@@ -139,6 +139,21 @@ export interface RadarPipelineStageOption {
   position: number;
 }
 
+export interface RadarCreditLedgerEntry {
+  id: string;
+  eventType:
+    | "grant"
+    | "reserve"
+    | "consume"
+    | "release"
+    | "expire"
+    | "refund"
+    | "adjustment";
+  creditDelta: number;
+  balanceAfter: number;
+  createdAt: string;
+}
+
 export interface RadarSnapshot {
   stages: RadarStage[];
   prospects: RadarProspect[];
@@ -157,5 +172,11 @@ export interface RadarSnapshot {
   capabilities: {
     googlePlacesConfigured: boolean;
     aiConfigured: boolean;
+  };
+  credits: {
+    enabled: boolean;
+    balance: number | null;
+    lowBalance: boolean;
+    ledger: RadarCreditLedgerEntry[];
   };
 }

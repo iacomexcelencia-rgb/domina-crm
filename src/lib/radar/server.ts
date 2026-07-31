@@ -6,6 +6,8 @@ import type { ChatMessage } from "@/lib/ai/types";
 import { findExistingContact, isUniqueViolation } from "@/lib/contacts/dedupe";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
 import type { AccountContext } from "@/lib/auth/account";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { normalizePhone } from "@/lib/whatsapp/phone-utils";
 import {
   draftToInsert,
   googlePlacesConfigured,
@@ -17,6 +19,7 @@ import {
   type RadarAiScript,
   type RadarDiscoveryCandidate,
   type RadarDiscoveryRun,
+  type RadarCreditLedgerEntry,
   type RadarPipelineOption,
   type RadarPipelineStageOption,
   type RadarProspect,
@@ -65,6 +68,7 @@ export async function getRadarSnapshot(ctx: AccountContext): Promise<RadarSnapsh
     pipelines,
     pipelineStages,
     aiConfig,
+    credits,
   ] = await Promise.all([
     listProspects(ctx.supabase, ctx.accountId),
     listRuns(ctx.supabase, ctx.accountId),
@@ -75,6 +79,7 @@ export async function getRadarSnapshot(ctx: AccountContext): Promise<RadarSnapsh
     loadAiConfig(ctx.supabase, ctx.accountId, { requireActive: false }).catch(
       () => null,
     ),
+    loadRadarCredits(ctx),
   ]);
 
   const contactedStage = stages.find((stage) =>
@@ -107,7 +112,46 @@ export async function getRadarSnapshot(ctx: AccountContext): Promise<RadarSnapsh
       googlePlacesConfigured: googlePlacesConfigured(),
       aiConfigured: Boolean(aiConfig),
     },
+    credits,
   };
+}
+
+async function loadRadarCredits(ctx: AccountContext): Promise<RadarSnapshot["credits"]> {
+  const admin = supabaseAdmin();
+  const { data: account, error: accountError } = await admin
+    .from("accounts")
+    .select("radar_credits_enabled")
+    .eq("id", ctx.accountId)
+    .single();
+  if (accountError) throw accountError;
+
+  if (account.radar_credits_enabled !== true) {
+    return { enabled: false, balance: null, lowBalance: false, ledger: [] };
+  }
+
+  const [balanceResult, ledgerResult] = await Promise.all([
+    admin.rpc("radar_credit_balance", { p_account_id: ctx.accountId }),
+    ctx.supabase
+      .from("radar_credit_ledger")
+      .select("id, event_type, credit_delta, balance_after, created_at")
+      .eq("account_id", ctx.accountId)
+      .order("created_at", { ascending: false })
+      .limit(20),
+  ]);
+  if (balanceResult.error) throw balanceResult.error;
+  if (ledgerResult.error) throw ledgerResult.error;
+
+  const balance = Number(balanceResult.data ?? 0);
+  const ledger: RadarCreditLedgerEntry[] = (ledgerResult.data ?? []).map(
+    (entry) => ({
+      id: entry.id as string,
+      eventType: entry.event_type as RadarCreditLedgerEntry["eventType"],
+      creditDelta: Number(entry.credit_delta),
+      balanceAfter: Number(entry.balance_after),
+      createdAt: entry.created_at as string,
+    }),
+  );
+  return { enabled: true, balance, lowBalance: balance <= 20, ledger };
 }
 
 export async function createManualProspect(
@@ -223,9 +267,36 @@ export async function runAutomaticDiscovery(
 }> {
   const niche = asString(input.niche);
   const location = asString(input.location);
-  const targetCount = clampInt(input.targetCount, 20, 1, 60);
+  const requestedTargetCount = clampInt(input.targetCount, 20, 1, 60);
   if (!niche) throw new RadarError("Informe o nicho da prospeccao.");
   if (!location) throw new RadarError("Informe a cidade ou regiao.");
+
+  const admin = supabaseAdmin();
+  const { data: account, error: accountError } = await admin
+    .from("accounts")
+    .select("radar_credits_enabled")
+    .eq("id", ctx.accountId)
+    .single();
+  if (accountError) throw accountError;
+
+  const metered = account.radar_credits_enabled === true;
+  await enforceAutomaticSearchRateLimit(admin, ctx.accountId);
+  let targetCount = requestedTargetCount;
+  if (metered) {
+    const { data: balance, error: balanceError } = await admin.rpc(
+      "radar_credit_balance",
+      { p_account_id: ctx.accountId },
+    );
+    if (balanceError) throw balanceError;
+    const available = Number(balance ?? 0);
+    if (available <= 0) {
+      throw new RadarError(
+        "Seu saldo do Radar acabou. Adicione creditos para continuar prospectando.",
+        { status: 402, code: "radar_credits_exhausted" },
+      );
+    }
+    targetCount = Math.min(targetCount, available);
+  }
 
   const stages = await ensureRadarStages(ctx.supabase, ctx.accountId);
   const firstStage = stages[0];
@@ -246,7 +317,31 @@ export async function runAutomaticDiscovery(
     },
   });
 
+  let reservationId: string | null = null;
   try {
+    if (metered) {
+      const { data: reservationRows, error: reservationError } = await admin.rpc(
+        "reserve_radar_credits",
+        {
+          p_account_id: ctx.accountId,
+          p_requested: targetCount,
+          p_idempotency_key: `radar-run:${run.id}`,
+        },
+      );
+      if (reservationError) throw reservationError;
+      const reservation = Array.isArray(reservationRows)
+        ? reservationRows[0]
+        : reservationRows;
+      reservationId = reservation?.reservation_id ?? null;
+      if (!reservationId) {
+        throw new RadarError("Nao foi possivel reservar os creditos do Radar.");
+      }
+      await admin
+        .from("radar_credit_reservations")
+        .update({ run_id: run.id })
+        .eq("id", reservationId);
+    }
+
     const drafts = await searchGooglePlacesProspects({
       niche,
       location,
@@ -258,6 +353,18 @@ export async function runAutomaticDiscovery(
     let duplicates = 0;
 
     for (const draft of drafts) {
+      const validPhone = normalizePhone(draft.phone ?? "").length >= 10;
+      if (!validPhone) {
+        const candidate = await insertCandidate(ctx.supabase, draft, {
+          accountId: ctx.accountId,
+          runId: run.id,
+          prospectId: null,
+          status: "duplicate",
+        });
+        candidates.push(candidate);
+        continue;
+      }
+
       const prospectInsert = draftToInsert(draft, {
         accountId: ctx.accountId,
         userId: ctx.userId,
@@ -304,9 +411,25 @@ export async function runAutomaticDiscovery(
       status: "completed",
     });
     await recordUsage(ctx.supabase, ctx, "automatic_search", 1);
+    if (reservationId) {
+      const { error: finalizeError } = await admin.rpc(
+        "finalize_radar_credit_reservation",
+        {
+          p_reservation_id: reservationId,
+          p_consumed: prospects.length,
+        },
+      );
+      if (finalizeError) throw finalizeError;
+    }
 
     return { run: updatedRun, prospects, candidates, duplicates };
   } catch (err) {
+    if (reservationId) {
+      await admin.rpc("finalize_radar_credit_reservation", {
+        p_reservation_id: reservationId,
+        p_consumed: 0,
+      });
+    }
     await finishRun(ctx.supabase, run.id, {
       accountId: ctx.accountId,
       resultsCount: 0,
@@ -316,6 +439,30 @@ export async function runAutomaticDiscovery(
     });
     throw err;
   }
+}
+
+async function enforceAutomaticSearchRateLimit(
+  admin: ReturnType<typeof supabaseAdmin>,
+  accountId: string,
+) {
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const { count, error } = await admin
+    .from("radar_usage_events")
+    .select("id", { count: "exact", head: true })
+    .eq("account_id", accountId)
+    .eq("event_type", "automatic_search")
+    .gte("created_at", since);
+  if (error) throw error;
+  if (hasReachedRadarSearchRateLimit(count ?? 0)) {
+    throw new RadarError(
+      "Limite de 10 pesquisas por hora atingido. Aguarde antes de tentar novamente.",
+      { status: 429, code: "radar_rate_limit" },
+    );
+  }
+}
+
+export function hasReachedRadarSearchRateLimit(searchesLastHour: number) {
+  return searchesLastHour >= 10;
 }
 
 export async function updateProspect(

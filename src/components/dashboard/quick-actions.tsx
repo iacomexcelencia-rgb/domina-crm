@@ -1,47 +1,25 @@
 "use client";
 
 import Link from "next/link";
-import { Briefcase, Radio, UserPlus, Zap } from "lucide-react";
+import { Briefcase, UserPlus } from "lucide-react";
 import type { ComponentType } from "react";
-
-import { useAuth } from "@/hooks/use-auth";
 
 interface Action {
   label: string;
   href: string;
   icon: ComponentType<{ className?: string }>;
   tint: string;
-  adminOnly?: boolean;
 }
 
 const ACTIONS: Action[] = [
   { label: "Novo contato", href: "/contacts", icon: UserPlus, tint: "text-primary" },
   { label: "Novo negócio", href: "/pipelines", icon: Briefcase, tint: "text-blue-400" },
-  {
-    label: "Nova campanha",
-    href: "/broadcasts/new",
-    icon: Radio,
-    tint: "text-amber-400",
-    adminOnly: true,
-  },
-  {
-    label: "Nova automação",
-    href: "/automations/new",
-    icon: Zap,
-    tint: "text-primary",
-    adminOnly: true,
-  },
 ];
 
 export function QuickActions() {
-  const { isPlatformAdmin } = useAuth();
-  const actions = ACTIONS.filter(
-    (action) => !action.adminOnly || isPlatformAdmin,
-  );
-
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {actions.map((a) => {
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {ACTIONS.map((a) => {
         const Icon = a.icon;
         return (
           <Link

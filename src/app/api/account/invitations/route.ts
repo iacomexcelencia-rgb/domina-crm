@@ -178,6 +178,53 @@ export async function POST(request: Request) {
     );
     if (!limit.success) return rateLimitResponse(limit);
 
+    const now = new Date().toISOString();
+    const [
+      { data: account, error: accountError },
+      { count: memberCount, error: memberCountError },
+      { count: pendingInviteCount, error: pendingInviteCountError },
+    ] = await Promise.all([
+      ctx.supabase
+        .from("accounts")
+        .select("max_members")
+        .eq("id", ctx.accountId)
+        .single(),
+      ctx.supabase
+        .from("profiles")
+        .select("user_id", { count: "exact", head: true })
+        .eq("account_id", ctx.accountId),
+      ctx.supabase
+        .from("account_invitations")
+        .select("id", { count: "exact", head: true })
+        .eq("account_id", ctx.accountId)
+        .is("accepted_at", null)
+        .gt("expires_at", now),
+    ]);
+
+    if (accountError || memberCountError || pendingInviteCountError) {
+      console.error("[POST /api/account/invitations] capacity check error:", {
+        accountError,
+        memberCountError,
+        pendingInviteCountError,
+      });
+      return NextResponse.json(
+        { error: "Não foi possível validar o limite da equipe." },
+        { status: 500 },
+      );
+    }
+
+    const maxMembers = account?.max_members ?? 3;
+    if ((memberCount ?? 0) + (pendingInviteCount ?? 0) >= maxMembers) {
+      return NextResponse.json(
+        {
+          error: `Seu plano permite até ${maxMembers} usuários. Revogue um convite pendente ou remova um membro antes de convidar outra pessoa.`,
+          code: "account_member_limit_reached",
+          maxMembers,
+        },
+        { status: 409 },
+      );
+    }
+
     const body = (await request.json().catch(() => null)) as
       | { role?: unknown; expiresInDays?: unknown; label?: unknown }
       | null;

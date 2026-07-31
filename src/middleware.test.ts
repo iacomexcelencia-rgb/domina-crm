@@ -9,6 +9,7 @@ import { NextRequest } from "next/server";
 //                      of the test is that these must survive onto whatever
 //                      response the middleware returns — including redirects.
 let mockUser: { id: string } | null = null;
+let mockPlatformAdmin = false;
 let refreshedCookies: Array<{
   name: string;
   value: string;
@@ -36,27 +37,34 @@ vi.mock("@supabase/ssr", () => ({
         };
       },
     },
-    from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => {
-            if (table === "profiles") {
-              return {
-                data: {
-                  account: {
-                    billing_status: "trialing",
-                    trial_ends_at: "2099-01-01T00:00:00.000Z",
-                    subscription_ends_at: null,
-                  },
+    from: (table: string) => {
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        maybeSingle: async () => {
+          if (table === "profiles") {
+            return {
+              data: {
+                account: {
+                  billing_status: "trialing",
+                  trial_ends_at: "2099-01-01T00:00:00.000Z",
+                  subscription_ends_at: null,
                 },
-                error: null,
-              };
-            }
-            return { data: null, error: null };
-          },
-        }),
-      }),
-    }),
+              },
+              error: null,
+            };
+          }
+          if (table === "platform_admins") {
+            return {
+              data: mockPlatformAdmin ? { user_id: mockUser?.id } : null,
+              error: null,
+            };
+          }
+          return { data: null, error: null };
+        },
+      };
+      return builder;
+    },
   }),
 }));
 
@@ -67,6 +75,7 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
   mockUser = null;
+  mockPlatformAdmin = false;
   refreshedCookies = [];
 });
 
@@ -109,6 +118,49 @@ describe("middleware — refreshed auth cookies survive redirects", () => {
     expect(res.status).toBe(307);
     expect(res.headers.get("location")).toContain("/login");
     expect(res.cookies.get(ROTATED.name)?.value).toBe("cleared");
+  });
+
+  it("protects the lead-intake page for signed-out users", async () => {
+    const res = await middleware(
+      new NextRequest("https://app.test/lead-intake"),
+    );
+
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toContain("/login");
+  });
+
+  it("rejects the lead-intake API for signed-out users", async () => {
+    const res = await middleware(
+      new NextRequest("https://app.test/api/lead-intake"),
+    );
+
+    expect(res.status).toBe(401);
+    await expect(res.json()).resolves.toEqual({ error: "Unauthorized" });
+  });
+
+  it("keeps legacy module APIs locked for regular users", async () => {
+    mockUser = { id: "user-1" };
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/flows"),
+    );
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      code: "preview_module_locked",
+    });
+  });
+
+  it("allows a platform admin through to legacy module APIs", async () => {
+    mockUser = { id: "platform-admin-1" };
+    mockPlatformAdmin = true;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/api/flows"),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-middleware-next")).toBe("1");
   });
 
   it("redirects a signed-in user with an invite token to /join/<token>", async () => {
