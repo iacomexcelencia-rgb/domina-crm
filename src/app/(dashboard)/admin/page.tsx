@@ -1,11 +1,30 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { RefreshCw, Search, ShieldCheck } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  Copy,
+  Eye,
+  EyeOff,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -45,6 +64,30 @@ interface PlatformAccount {
   manual_billing_note: string | null;
 }
 
+interface NewCompanyForm {
+  companyName: string;
+  ownerName: string;
+  ownerEmail: string;
+  temporaryPassword: string;
+}
+
+const emptyNewCompanyForm: NewCompanyForm = {
+  companyName: "",
+  ownerName: "",
+  ownerEmail: "",
+  temporaryPassword: "",
+};
+
+function generateTemporaryPassword() {
+  const alphabet =
+    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+  const bytes = new Uint32Array(14);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join(
+    "",
+  );
+}
+
 function formatDate(value: string | null) {
   if (!value) return "-";
   return new Intl.DateTimeFormat("pt-BR").format(new Date(value));
@@ -57,11 +100,25 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [newCompanyOpen, setNewCompanyOpen] = useState(false);
+  const [newCompanyForm, setNewCompanyForm] =
+    useState<NewCompanyForm>(emptyNewCompanyForm);
+  const [isolationConfirmed, setIsolationConfirmed] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [creatingCompany, setCreatingCompany] = useState(false);
+  const [newCompanyError, setNewCompanyError] = useState<string | null>(null);
+  const [createdCredentials, setCreatedCredentials] = useState<{
+    companyName: string;
+    email: string;
+    password: string;
+  } | null>(null);
 
   const loadAccounts = async () => {
     setLoading(true);
     setError(null);
-    const res = await fetch(`/api/platform/accounts?q=${encodeURIComponent(query)}`);
+    const res = await fetch(
+      `/api/platform/accounts?q=${encodeURIComponent(query)}`,
+    );
     const json = await res.json().catch(() => null);
     if (!res.ok) {
       setError(json?.error ?? "Falha ao carregar contas");
@@ -102,14 +159,22 @@ export default function AdminPage() {
 
   async function updateBilling(
     account: PlatformAccount,
-    patch: Partial<Pick<PlatformAccount, "billing_status" | "billing_period" | "subscription_ends_at" | "manual_billing_note">>,
+    patch: Partial<
+      Pick<
+        PlatformAccount,
+        | "billing_status"
+        | "billing_period"
+        | "subscription_ends_at"
+        | "manual_billing_note"
+      >
+    >,
   ) {
     setSavingId(account.id);
     setError(null);
     const nextStatus = patch.billing_status ?? account.billing_status;
     const nextPeriod =
       nextStatus === "active"
-        ? patch.billing_period ?? account.billing_period ?? "monthly"
+        ? (patch.billing_period ?? account.billing_period ?? "monthly")
         : null;
 
     const res = await fetch(`/api/platform/accounts/${account.id}/billing`, {
@@ -138,10 +203,52 @@ export default function AdminPage() {
     setSavingId(null);
   }
 
+  function resetNewCompanyDialog() {
+    setNewCompanyForm(emptyNewCompanyForm);
+    setIsolationConfirmed(false);
+    setShowPassword(false);
+    setCreatingCompany(false);
+    setNewCompanyError(null);
+    setCreatedCredentials(null);
+  }
+
+  async function createCompany(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!isolationConfirmed || creatingCompany) return;
+
+    setCreatingCompany(true);
+    setNewCompanyError(null);
+    const credentials = {
+      companyName: newCompanyForm.companyName.trim(),
+      email: newCompanyForm.ownerEmail.trim().toLowerCase(),
+      password: newCompanyForm.temporaryPassword,
+    };
+
+    const response = await fetch("/api/platform/accounts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...newCompanyForm,
+        confirmIsolatedAccount: true,
+      }),
+    });
+    const json = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      setNewCompanyError(json?.error ?? "Não foi possível criar a empresa.");
+      setCreatingCompany(false);
+      return;
+    }
+
+    setCreatedCredentials(credentials);
+    setCreatingCompany(false);
+    await loadAccounts();
+  }
+
   if (profileLoading || loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <div className="border-primary h-8 w-8 animate-spin rounded-full border-2 border-t-transparent" />
       </div>
     );
   }
@@ -149,7 +256,7 @@ export default function AdminPage() {
   if (!isPlatformAdmin) {
     return (
       <Card>
-        <CardContent className="py-8 text-sm text-muted-foreground">
+        <CardContent className="text-muted-foreground py-8 text-sm">
           Acesso restrito ao admin global do DOMINA CRM.
         </CardContent>
       </Card>
@@ -160,41 +267,275 @@ export default function AdminPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-foreground text-2xl font-bold tracking-tight">
             Admin global
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="text-muted-foreground mt-1 text-sm">
             Controle manual de trials, assinaturas e contas vitalicias.
           </p>
         </div>
-        <Button onClick={loadAccounts} variant="outline">
-          <RefreshCw className="size-4" />
-          Atualizar
-        </Button>
+        <div className="flex gap-2">
+          <Button onClick={loadAccounts} variant="outline">
+            <RefreshCw className="size-4" />
+            Atualizar
+          </Button>
+          <Button onClick={() => setNewCompanyOpen(true)}>
+            <Plus className="size-4" />
+            Nova empresa
+          </Button>
+        </div>
       </div>
+
+      <Dialog
+        open={newCompanyOpen}
+        onOpenChange={(open) => {
+          setNewCompanyOpen(open);
+          if (!open) resetNewCompanyDialog();
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          {createdCredentials ? (
+            <>
+              <DialogHeader>
+                <div className="mb-1 flex size-10 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+                  <CheckCircle2 className="size-5" />
+                </div>
+                <DialogTitle>Empresa criada com isolamento total</DialogTitle>
+                <DialogDescription>
+                  O proprietário já pode entrar. A senha não foi salva no CRM;
+                  copie os dados antes de fechar.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="bg-muted/40 space-y-3 rounded-xl border p-4">
+                <div>
+                  <p className="text-muted-foreground text-xs">Empresa</p>
+                  <p className="font-medium">
+                    {createdCredentials.companyName}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground text-xs">E-mail</p>
+                  <p className="font-medium">{createdCredentials.email}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground text-xs">
+                    Senha temporária
+                  </p>
+                  <p className="font-mono font-medium">
+                    {createdCredentials.password}
+                  </p>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  type="button"
+                  onClick={() =>
+                    navigator.clipboard.writeText(
+                      `DOMINA CRM\nEmpresa: ${createdCredentials.companyName}\nE-mail: ${createdCredentials.email}\nSenha temporária: ${createdCredentials.password}`,
+                    )
+                  }
+                >
+                  <Copy className="size-4" />
+                  Copiar acesso
+                </Button>
+                <Button type="button" onClick={() => setNewCompanyOpen(false)}>
+                  Concluir
+                </Button>
+              </DialogFooter>
+            </>
+          ) : (
+            <form onSubmit={createCompany} className="contents">
+              <DialogHeader>
+                <div className="bg-primary/10 text-primary mb-1 flex size-10 items-center justify-center rounded-full">
+                  <Building2 className="size-5" />
+                </div>
+                <DialogTitle>Nova empresa</DialogTitle>
+                <DialogDescription>
+                  Cria uma conta independente com um proprietário. Este fluxo
+                  não adiciona o cliente à sua empresa nem aos seus funis.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="grid gap-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="new-company-name">Nome da empresa</Label>
+                  <Input
+                    id="new-company-name"
+                    value={newCompanyForm.companyName}
+                    onChange={(event) =>
+                      setNewCompanyForm((current) => ({
+                        ...current,
+                        companyName: event.target.value,
+                      }))
+                    }
+                    maxLength={120}
+                    required
+                    autoFocus
+                    placeholder="Ex.: JC Distribuidora"
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="new-owner-name">Nome do proprietário</Label>
+                  <Input
+                    id="new-owner-name"
+                    value={newCompanyForm.ownerName}
+                    onChange={(event) =>
+                      setNewCompanyForm((current) => ({
+                        ...current,
+                        ownerName: event.target.value,
+                      }))
+                    }
+                    maxLength={120}
+                    required
+                    placeholder="Ex.: Carlos Diniz"
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="new-owner-email">E-mail de acesso</Label>
+                  <Input
+                    id="new-owner-email"
+                    type="email"
+                    value={newCompanyForm.ownerEmail}
+                    onChange={(event) =>
+                      setNewCompanyForm((current) => ({
+                        ...current,
+                        ownerEmail: event.target.value,
+                      }))
+                    }
+                    maxLength={254}
+                    required
+                    autoComplete="off"
+                    placeholder="cliente@empresa.com"
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="new-owner-password">Senha temporária</Label>
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0"
+                      onClick={() =>
+                        setNewCompanyForm((current) => ({
+                          ...current,
+                          temporaryPassword: generateTemporaryPassword(),
+                        }))
+                      }
+                    >
+                      Gerar senha forte
+                    </Button>
+                  </div>
+                  <div className="relative">
+                    <Input
+                      id="new-owner-password"
+                      type={showPassword ? "text" : "password"}
+                      value={newCompanyForm.temporaryPassword}
+                      onChange={(event) =>
+                        setNewCompanyForm((current) => ({
+                          ...current,
+                          temporaryPassword: event.target.value,
+                        }))
+                      }
+                      minLength={6}
+                      maxLength={72}
+                      required
+                      autoComplete="new-password"
+                      className="pr-10"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="absolute top-1/2 right-1 -translate-y-1/2"
+                      onClick={() => setShowPassword((current) => !current)}
+                      aria-label={
+                        showPassword ? "Ocultar senha" : "Mostrar senha"
+                      }
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-4" />
+                      ) : (
+                        <Eye className="size-4" />
+                      )}
+                    </Button>
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    Use pelo menos 6 caracteres. Recomende ao cliente trocar a
+                    senha depois do primeiro acesso.
+                  </p>
+                </div>
+
+                <label className="bg-muted/40 flex cursor-pointer items-start gap-3 rounded-xl border p-3">
+                  <Checkbox
+                    checked={isolationConfirmed}
+                    onCheckedChange={(checked) =>
+                      setIsolationConfirmed(checked === true)
+                    }
+                    className="mt-0.5"
+                  />
+                  <span className="text-sm leading-5">
+                    Confirmo que quero criar uma empresa nova e isolada, com
+                    dados, funis e contatos separados da minha conta atual.
+                  </span>
+                </label>
+
+                {newCompanyError ? (
+                  <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border p-3 text-sm">
+                    {newCompanyError}
+                  </div>
+                ) : null}
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setNewCompanyOpen(false)}
+                  disabled={creatingCompany}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!isolationConfirmed || creatingCompany}
+                >
+                  {creatingCompany ? (
+                    <RefreshCw className="size-4 animate-spin" />
+                  ) : (
+                    <Plus className="size-4" />
+                  )}
+                  {creatingCompany ? "Criando..." : "Criar empresa"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <div className="grid gap-3 sm:grid-cols-4">
         <Card>
           <CardContent className="py-4">
-            <p className="text-xs text-muted-foreground">Contas</p>
+            <p className="text-muted-foreground text-xs">Contas</p>
             <p className="text-2xl font-semibold">{totals.total}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-4">
-            <p className="text-xs text-muted-foreground">Trial</p>
+            <p className="text-muted-foreground text-xs">Trial</p>
             <p className="text-2xl font-semibold">{totals.trialing}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-4">
-            <p className="text-xs text-muted-foreground">Ativas</p>
+            <p className="text-muted-foreground text-xs">Ativas</p>
             <p className="text-2xl font-semibold">{totals.active}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="py-4">
-            <p className="text-xs text-muted-foreground">Vitalicias</p>
+            <p className="text-muted-foreground text-xs">Vitalicias</p>
             <p className="text-2xl font-semibold">{totals.lifetime}</p>
           </CardContent>
         </Card>
@@ -203,14 +544,14 @@ export default function AdminPage() {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-lg">
-            <ShieldCheck className="size-5 text-primary" />
+            <ShieldCheck className="text-primary size-5" />
             Contas empresariais
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex max-w-xl gap-2">
             <div className="relative flex-1">
-              <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
+              <Search className="text-muted-foreground absolute top-2.5 left-3 size-4" />
               <Input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -225,7 +566,7 @@ export default function AdminPage() {
           </div>
 
           {error ? (
-            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border p-3 text-sm">
               {error}
             </div>
           ) : null}
@@ -246,14 +587,14 @@ export default function AdminPage() {
                 <TableRow key={account.id}>
                   <TableCell>
                     <div className="font-medium">{account.name}</div>
-                    <div className="text-xs text-muted-foreground">
+                    <div className="text-muted-foreground text-xs">
                       {account.member_count} membro
                       {account.member_count === 1 ? "" : "s"}
                     </div>
                   </TableCell>
                   <TableCell>
                     <div>{account.owner_name ?? "-"}</div>
-                    <div className="text-xs text-muted-foreground">
+                    <div className="text-muted-foreground text-xs">
                       {account.owner_email ?? "-"}
                     </div>
                   </TableCell>
@@ -271,7 +612,16 @@ export default function AdminPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {(["trialing", "active", "past_due", "expired", "canceled", "lifetime"] as BillingStatus[]).map((status) => (
+                        {(
+                          [
+                            "trialing",
+                            "active",
+                            "past_due",
+                            "expired",
+                            "canceled",
+                            "lifetime",
+                          ] as BillingStatus[]
+                        ).map((status) => (
                           <SelectItem key={status} value={status}>
                             {getBillingLabel(status)}
                           </SelectItem>
@@ -326,7 +676,7 @@ export default function AdminPage() {
                           });
                         }}
                       />
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="text-muted-foreground mt-1 text-xs">
                         Trial: {formatDate(account.trial_ends_at)}
                       </p>
                     </div>

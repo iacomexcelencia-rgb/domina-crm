@@ -2,6 +2,14 @@ import { NextResponse } from "next/server";
 
 import { toErrorResponse } from "@/lib/auth/account";
 import { requirePlatformAdmin } from "@/lib/auth/platform-admin";
+import {
+  CompanyProvisioningError,
+  createSupabaseCompanyProvisioningGateway,
+  parseCreateCompanyAccountInput,
+  provisionCompanyAccount,
+} from "@/lib/platform/company-provisioning";
+
+export const runtime = "nodejs";
 
 export async function GET(request: Request) {
   try {
@@ -29,10 +37,18 @@ export async function GET(request: Request) {
     const { data: profiles, error: profilesErr } = await admin
       .from("profiles")
       .select("account_id, user_id, full_name, email, account_role")
-      .in("account_id", accountIds.length ? accountIds : ["00000000-0000-0000-0000-000000000000"]);
+      .in(
+        "account_id",
+        accountIds.length
+          ? accountIds
+          : ["00000000-0000-0000-0000-000000000000"],
+      );
 
     if (profilesErr) {
-      console.error("[GET /api/platform/accounts] profiles error:", profilesErr);
+      console.error(
+        "[GET /api/platform/accounts] profiles error:",
+        profilesErr,
+      );
       return NextResponse.json(
         { error: "Failed to load account members" },
         { status: 500 },
@@ -71,6 +87,43 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ accounts: filtered });
   } catch (err) {
+    return toErrorResponse(err);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const { user, admin } = await requirePlatformAdmin();
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new CompanyProvisioningError(
+        "O corpo da requisição deve ser um JSON válido.",
+        400,
+        "invalid_json",
+      );
+    }
+    const input = parseCreateCompanyAccountInput(body);
+    const account = await provisionCompanyAccount(
+      createSupabaseCompanyProvisioningGateway(admin),
+      input,
+    );
+
+    console.info("[POST /api/platform/accounts] company created", {
+      actorUserId: user.id,
+      accountId: account.id,
+      ownerUserId: account.ownerUserId,
+    });
+
+    return NextResponse.json({ account }, { status: 201 });
+  } catch (err) {
+    if (err instanceof CompanyProvisioningError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status },
+      );
+    }
     return toErrorResponse(err);
   }
 }
