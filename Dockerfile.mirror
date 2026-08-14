@@ -11,5 +11,6 @@ COPY tsconfig.json ./
 COPY workers ./workers
 COPY src/lib/whatsapp/baileys-identity.ts ./src/lib/whatsapp/baileys-identity.ts
 COPY src/lib/whatsapp/baileys-contact-names.ts ./src/lib/whatsapp/baileys-contact-names.ts
+COPY src/lib/whatsapp/mirror-reconnect-policy.ts ./src/lib/whatsapp/mirror-reconnect-policy.ts
 
 CMD ["npm", "run", "mirror:start"]

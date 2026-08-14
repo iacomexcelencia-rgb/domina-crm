@@ -19,6 +19,10 @@ import {
   resolveBaileysContactName,
 } from '../../src/lib/whatsapp/baileys-contact-names.ts';
 import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity.ts';
+import {
+  mirrorDisconnectRequiresPairing,
+  mirrorReconnectDelayMs,
+} from '../../src/lib/whatsapp/mirror-reconnect-policy.ts';
 
 type MirrorConfig = {
   id: string;
@@ -50,6 +54,12 @@ type MirrorSession = {
 };
 
 type StopMode = 'restart' | 'logout';
+
+type ReconnectState = {
+  generation: number;
+  attempt: number;
+  nextAttemptAt: number;
+};
 
 const QR_TTL_MS = 60_000;
 const CONNECTION_TIMEOUT_MS = 90_000;
@@ -84,6 +94,7 @@ if (!workerSecret) {
 
 const supabase = createClient(supabaseUrl, serviceRoleKey);
 const sessions = new Map<string, MirrorSession>();
+const reconnectStates = new Map<string, ReconnectState>();
 const logger = P({ level: process.env.MIRROR_LOG_LEVEL || 'info' });
 let shuttingDown = false;
 let latestVersionPromise: ReturnType<typeof fetchLatestBaileysVersion> | null =
@@ -152,6 +163,22 @@ async function clearAuthState(accountId: string) {
   await rm(accountSessionPath(accountId), { recursive: true, force: true });
 }
 
+async function hasRegisteredAuthState(accountId: string) {
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
+    const { state } = await useMultiFileAuthState(
+      accountSessionPath(accountId)
+    );
+    return Boolean(state.creds.registered);
+  } catch (error) {
+    logger.warn(
+      { error, accountId },
+      'failed to inspect persisted Baileys credentials'
+    );
+    return false;
+  }
+}
+
 async function getLatestBaileysVersion() {
   if (!latestVersionPromise) {
     latestVersionPromise = fetchLatestBaileysVersion().catch((error) => {
@@ -165,6 +192,30 @@ async function getLatestBaileysVersion() {
 
 function isCurrentSession(session: MirrorSession) {
   return !session.stopped && sessions.get(session.accountId) === session;
+}
+
+function clearReconnectState(accountId: string) {
+  reconnectStates.delete(accountId);
+}
+
+function scheduleReconnect(accountId: string, generation: number) {
+  const previous = reconnectStates.get(accountId);
+  const previousAttempt =
+    previous?.generation === generation ? previous.attempt : 0;
+  const attempt = previousAttempt + 1;
+  const delayMs = mirrorReconnectDelayMs(attempt);
+  const nextAttemptAt = Date.now() + delayMs;
+  reconnectStates.set(accountId, { generation, attempt, nextAttemptAt });
+  return { attempt, delayMs, nextAttemptAt };
+}
+
+function reconnectIsDue(accountId: string, generation: number) {
+  const state = reconnectStates.get(accountId);
+  if (!state || state.generation !== generation) {
+    clearReconnectState(accountId);
+    return true;
+  }
+  return state.nextAttemptAt <= Date.now();
 }
 
 function cancelSessionTimers(session: MirrorSession) {
@@ -263,6 +314,22 @@ async function handleConnectionTimeout(session: MirrorSession) {
 
   const clearPartialAuth = !session.hadRegisteredCredentials;
   await stopRuntimeSession(session, 'restart', clearPartialAuth);
+  if (session.hadRegisteredCredentials) {
+    const retry = scheduleReconnect(session.accountId, session.generation);
+    await updateConfig(session.configId, session.generation, {
+      provider_status: 'connecting',
+      provider_qr_code: null,
+      provider_qr_updated_at: null,
+      provider_qr_expires_at: null,
+      provider_connection_started_at: new Date().toISOString(),
+      provider_last_error: `Conexao temporariamente indisponivel. Nova tentativa automatica em ${Math.ceil(retry.delayMs / 1000)} segundos.`,
+      provider_worker_heartbeat_at: new Date().toISOString(),
+      status: 'disconnected',
+      connected_at: null,
+    });
+    return;
+  }
+
   await updateConfig(session.configId, session.generation, {
     provider_status: 'error',
     provider_qr_code: null,
@@ -281,8 +348,12 @@ async function startSession(config: MirrorConfig) {
   const existing = sessions.get(config.account_id);
   if (existing?.generation === generation && isCurrentSession(existing)) return;
 
+  const authPath = accountSessionPath(config.account_id);
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
+  const authState = await useMultiFileAuthState(authPath);
+  const { state, saveCreds } = authState;
   const startedAt =
-    config.provider_status === 'connected'
+    config.provider_status === 'connected' || state.creds.registered
       ? Date.now()
       : connectionStartedAt(config);
   const startedAtIso = new Date(startedAt).toISOString();
@@ -301,13 +372,9 @@ async function startSession(config: MirrorConfig) {
   });
   if (!accepted || shuttingDown) return;
 
-  const authPath = accountSessionPath(config.account_id);
   // A leitura do QR pode gravar credenciais parciais antes do reinicio exigido
   // pelo WhatsApp. Elas so devem ser apagadas por uma desconexao explicita ou
   // por timeout, nunca durante a reconexao normal do handshake.
-  // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
-  const authState = await useMultiFileAuthState(authPath);
-  const { state, saveCreds } = authState;
   let version: Awaited<ReturnType<typeof getLatestBaileysVersion>>;
   try {
     const remainingStartupMs = Math.max(
@@ -516,6 +583,7 @@ async function handleConnectionUpdate(
   if (update.connection === 'open') {
     session.connected = true;
     session.hadRegisteredCredentials = true;
+    clearReconnectState(session.accountId);
     session.providerAccountName =
       session.socket.user?.name?.trim() ||
       session.socket.user?.verifiedName?.trim() ||
@@ -547,6 +615,7 @@ async function handleConnectionUpdate(
       update.lastDisconnect?.error as
         { output?: { statusCode?: number } } | undefined
     )?.output?.statusCode;
+    const requiresPairing = mirrorDisconnectRequiresPairing(statusCode);
     const loggedOut = statusCode === DisconnectReason.loggedOut;
     const restartRequired = statusCode === DisconnectReason.restartRequired;
     const message =
@@ -573,7 +642,10 @@ async function handleConnectionUpdate(
       sessions.delete(config.account_id);
     }
 
-    if (loggedOut) await clearAuthState(config.account_id);
+    if (requiresPairing) {
+      clearReconnectState(config.account_id);
+      await clearAuthState(config.account_id);
+    }
 
     const reconnectStartedAt = restartRequired
       ? new Date()
@@ -586,6 +658,7 @@ async function handleConnectionUpdate(
         generation: session.generation,
         statusCode,
         loggedOut,
+        requiresPairing,
         restartRequired,
         message,
       },
@@ -597,11 +670,11 @@ async function handleConnectionUpdate(
       provider_qr_code: null,
       provider_qr_updated_at: null,
       provider_qr_expires_at: null,
-      provider_session_clear_requested: loggedOut,
+      provider_session_clear_requested: requiresPairing,
       provider_connection_started_at: reconnectStartedAt.toISOString(),
       provider_worker_heartbeat_at: new Date().toISOString(),
-      provider_last_error: loggedOut
-        ? 'A sessao do WhatsApp foi desconectada. Preparando um novo QR Code.'
+      provider_last_error: requiresPairing
+        ? 'A sessao do WhatsApp perdeu a autenticacao. Preparando um novo QR Code.'
         : restartRequired
           ? null
           : `Conexao interrompida${statusCode ? ` (codigo ${statusCode})` : ''}: ${message}`,
@@ -612,12 +685,23 @@ async function handleConnectionUpdate(
     // O WhatsApp encerra o primeiro socket com codigo 515 depois de aceitar o
     // QR. Isso faz parte do pareamento: as credenciais salvas devem ser usadas
     // imediatamente em um novo socket, sem exibir outro QR ao usuario.
-    if (accepted && restartRequired && !loggedOut && !shuttingDown) {
+    if (accepted && restartRequired && !requiresPairing && !shuttingDown) {
       await startSession({
         ...config,
         provider_status: 'connecting',
         provider_connection_started_at: reconnectStartedAt.toISOString(),
       });
+    } else if (accepted && !requiresPairing && !shuttingDown) {
+      const retry = scheduleReconnect(config.account_id, session.generation);
+      logger.info(
+        {
+          accountId: config.account_id,
+          generation: session.generation,
+          attempt: retry.attempt,
+          delayMs: retry.delayMs,
+        },
+        'WhatsApp reconnect scheduled'
+      );
     }
   }
 }
@@ -640,11 +724,7 @@ async function handleMessages(
 
   for (const message of messages) {
     if (!isCurrentSession(session)) return;
-    const normalized = await normalizeBaileysMessage(
-      config,
-      session,
-      message
-    );
+    const normalized = await normalizeBaileysMessage(config, session, message);
     if (!normalized || !isCurrentSession(session)) continue;
     await deliverMessage(normalized);
   }
@@ -830,6 +910,7 @@ async function reconcileConfig(config: MirrorConfig) {
   }
 
   if (config.provider_desired_state === 'disconnected') {
+    clearReconnectState(config.account_id);
     if (session) {
       await stopRuntimeSession(
         session,
@@ -857,7 +938,15 @@ async function reconcileConfig(config: MirrorConfig) {
 
   if (session && session.generation === generation) return;
 
-  if (config.provider_status === 'error' && !requiresClear) return;
+  if (!reconnectIsDue(config.account_id, generation)) return;
+
+  if (
+    config.provider_status === 'error' &&
+    !requiresClear &&
+    !(await hasRegisteredAuthState(config.account_id))
+  ) {
+    return;
+  }
 
   if (requiresClear) {
     await clearAuthState(config.account_id);
@@ -876,13 +965,13 @@ async function reconcileConfig(config: MirrorConfig) {
       { error, accountId: config.account_id, generation },
       'failed to start session'
     );
+    const retry = scheduleReconnect(config.account_id, generation);
     await updateConfig(config.id, generation, {
-      provider_status: 'error',
+      provider_status: 'connecting',
       provider_qr_code: null,
       provider_qr_updated_at: null,
       provider_qr_expires_at: null,
-      provider_last_error:
-        error instanceof Error ? error.message : 'Falha ao iniciar sessao.',
+      provider_last_error: `${error instanceof Error ? error.message : 'Falha ao iniciar sessao.'} Nova tentativa automatica em ${Math.ceil(retry.delayMs / 1000)} segundos.`,
       provider_worker_heartbeat_at: new Date().toISOString(),
       status: 'disconnected',
       connected_at: null,
