@@ -25,6 +25,7 @@ if (!supabaseUrl || !serviceRoleKey) {
 
 const workerId =
   process.env.DOMINA_JOBS_WORKER_ID || `domina-jobs-${randomUUID()}`;
+const runOnce = process.env.DOMINA_JOBS_RUN_ONCE === 'true';
 const pollIntervalMs = Math.max(
   500,
   Number(process.env.DOMINA_JOBS_POLL_INTERVAL_MS || 2_000)
@@ -177,6 +178,7 @@ while (!stopping) {
       error instanceof Error ? error.message : error
     );
   }
+  if (runOnce) break;
   if (!stopping) await wait(pollIntervalMs);
 }
 console.log('[domina-jobs] stopped');
