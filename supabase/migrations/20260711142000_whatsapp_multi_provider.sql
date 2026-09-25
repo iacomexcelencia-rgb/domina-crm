@@ -2,6 +2,8 @@
 -- Meta remains the official/default provider. Evolution and Z-API use
 -- external instances configured by the account admin.
 
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 ALTER TABLE whatsapp_config
   ALTER COLUMN phone_number_id DROP NOT NULL,
   ALTER COLUMN access_token DROP NOT NULL;
@@ -61,7 +63,7 @@ SET
       THEN '{"official_templates":true,"broadcasts":true,"qr_connection":false}'::jsonb
     ELSE '{"official_templates":false,"broadcasts":false,"qr_connection":true}'::jsonb
   END,
-  provider_webhook_token = COALESCE(provider_webhook_token, encode(gen_random_bytes(24), 'hex')),
+  provider_webhook_token = COALESCE(provider_webhook_token, encode(extensions.gen_random_bytes(24), 'hex')),
   provider_updated_at = COALESCE(provider_updated_at, updated_at, NOW());
 
 CREATE INDEX IF NOT EXISTS idx_whatsapp_config_provider

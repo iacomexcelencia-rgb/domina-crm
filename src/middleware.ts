@@ -165,34 +165,36 @@ export async function middleware(request: NextRequest) {
     );
   }
 
-  const previewLockedApiPrefixes = [
-    '/api/ai',
-    '/api/automations',
-    '/api/flows',
-    '/api/whatsapp/broadcast',
-  ];
-  const isPreviewLockedApi =
-    !!user &&
-    previewLockedApiPrefixes.some((path) =>
-      request.nextUrl.pathname.startsWith(path)
-    ) &&
-    !isPublicApi;
+  const featureForApiPath = (
+    [
+      ['/api/ai', 'agents'],
+      ['/api/automations', 'automations'],
+      ['/api/flows', 'flows'],
+      ['/api/whatsapp/broadcast', 'broadcasts'],
+    ] as const
+  ).find(([prefix]) => request.nextUrl.pathname.startsWith(prefix))?.[1];
 
-  if (isPreviewLockedApi) {
-    const { data: platformAdmin } = await supabase
-      .from('platform_admins')
-      .select('user_id')
+  if (user && featureForApiPath && !isPublicApi) {
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('account_id')
       .eq('user_id', user.id)
-      .eq('is_active', true)
       .maybeSingle();
+    const accountId = profile?.account_id as string | undefined;
+    const { data: hasFeature, error: featureError } = accountId
+      ? await supabase.rpc('account_has_feature', {
+          target_account_id: accountId,
+          target_feature_key: featureForApiPath,
+        })
+      : { data: false, error: null };
 
-    if (!platformAdmin) {
+    if (featureError || hasFeature !== true) {
       return withRefreshedCookies(
         NextResponse.json(
           {
-            error:
-              'Este módulo está em breve e está liberado somente para administradores globais do DOMINA CRM.',
-            code: 'preview_module_locked',
+            error: 'Este recurso não está ativo para esta empresa.',
+            code: 'account_feature_disabled',
+            feature: featureForApiPath,
           },
           { status: 403 }
         )

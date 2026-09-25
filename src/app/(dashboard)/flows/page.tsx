@@ -1,8 +1,8 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { toast } from "sonner";
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import {
   Workflow,
   Plus,
@@ -16,12 +16,12 @@ import {
   HelpCircle,
   UserPlus,
   FileText,
-} from "lucide-react";
+} from 'lucide-react';
 
-import { useCan } from "@/hooks/use-can";
-import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/components/ui/button";
-import { GatedButton } from "@/components/ui/gated-button";
+import { useCan } from '@/hooks/use-can';
+import { useAuth } from '@/hooks/use-auth';
+import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
 import {
   Dialog,
   DialogContent,
@@ -29,11 +29,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
-import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon";
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
+import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
 
 /**
  * Flows list page.
@@ -47,8 +47,8 @@ interface FlowRow {
   id: string;
   name: string;
   description: string | null;
-  status: "draft" | "active" | "archived";
-  trigger_type: "keyword" | "first_inbound_message" | "manual";
+  status: 'draft' | 'active' | 'archived';
+  trigger_type: 'keyword' | 'first_inbound_message' | 'manual';
   trigger_config: { keywords?: string[] } | Record<string, unknown>;
   execution_count: number;
   last_executed_at: string | null;
@@ -56,23 +56,23 @@ interface FlowRow {
   updated_at: string;
 }
 
-const STATUS_LABELS: Record<FlowRow["status"], string> = {
-  draft: "Rascunho",
-  active: "Ativo",
-  archived: "Arquivado",
+const STATUS_LABELS: Record<FlowRow['status'], string> = {
+  draft: 'Rascunho',
+  active: 'Ativo',
+  archived: 'Arquivado',
 };
 
-const STATUS_COLORS: Record<FlowRow["status"], string> = {
-  draft: "border-border bg-muted text-muted-foreground",
-  active: "border-emerald-600/40 bg-emerald-500/10 text-emerald-300",
-  archived: "border-border bg-muted/50 text-muted-foreground",
+const STATUS_COLORS: Record<FlowRow['status'], string> = {
+  draft: 'border-border bg-muted text-muted-foreground',
+  active: 'border-emerald-600/40 bg-emerald-500/10 text-emerald-300',
+  archived: 'border-border bg-muted/50 text-muted-foreground',
 };
 
 interface TemplateSummary {
   slug: string;
   name: string;
   description: string;
-  icon: "MessageSquare" | "HelpCircle" | "UserPlus";
+  icon: 'MessageSquare' | 'HelpCircle' | 'UserPlus';
   trigger_type: string;
   node_count: number;
 }
@@ -85,23 +85,24 @@ const TEMPLATE_ICONS = {
 
 export default function FlowsPage() {
   const router = useRouter();
-  const { isPlatformAdmin, profileLoading } = useAuth();
-  const canCreate = useCan("send-messages");
+  const { hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('flows');
+  const canCreate = useCan('send-messages');
   const [flows, setFlows] = useState<FlowRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
-  const [newName, setNewName] = useState("");
+  const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
 
   useEffect(() => {
-    if (profileLoading || !isPlatformAdmin) return;
+    if (profileLoading || !hasAccess) return;
     let cancelled = false;
     (async () => {
       try {
         const [flowsRes, tmplRes] = await Promise.all([
-          fetch("/api/flows"),
-          fetch("/api/flows/templates"),
+          fetch('/api/flows'),
+          fetch('/api/flows/templates'),
         ]);
         if (!flowsRes.ok) {
           throw new Error(`Falha ao carregar fluxos: ${flowsRes.status}`);
@@ -119,7 +120,7 @@ export default function FlowsPage() {
       } catch (err) {
         if (!cancelled) {
           console.error(err);
-          toast.error("Não foi possível carregar os fluxos.");
+          toast.error('Não foi possível carregar os fluxos.');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -128,29 +129,29 @@ export default function FlowsPage() {
     return () => {
       cancelled = true;
     };
-  }, [profileLoading, isPlatformAdmin]);
+  }, [profileLoading, hasAccess]);
 
   async function handleCreate() {
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      const res = await fetch("/api/flows", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch('/api/flows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: newName.trim(),
-          trigger_type: "keyword",
+          trigger_type: 'keyword',
           trigger_config: { keywords: [] },
         }),
       });
       if (!res.ok) throw new Error(`Falha ao criar: ${res.status}`);
       const json = (await res.json()) as { flow: FlowRow };
       setCreateOpen(false);
-      setNewName("");
+      setNewName('');
       router.push(`/flows/${json.flow.id}`);
     } catch (err) {
       console.error(err);
-      toast.error("Não foi possível criar o fluxo.");
+      toast.error('Não foi possível criar o fluxo.');
     } finally {
       setCreating(false);
     }
@@ -159,9 +160,9 @@ export default function FlowsPage() {
   async function handleUseTemplate(slug: string) {
     setCreating(true);
     try {
-      const res = await fetch("/api/flows", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch('/api/flows', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ template_slug: slug }),
       });
       if (!res.ok) {
@@ -172,7 +173,7 @@ export default function FlowsPage() {
       setCreateOpen(false);
       router.push(`/flows/${json.flow.id}`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Falha ao usar modelo";
+      const msg = err instanceof Error ? err.message : 'Falha ao usar modelo';
       toast.error(msg);
     } finally {
       setCreating(false);
@@ -181,36 +182,36 @@ export default function FlowsPage() {
 
   async function handleDelete(flow: FlowRow) {
     const yes = window.confirm(
-      `Excluir "${flow.name}"? Qualquer execução ativa será encerrada imediatamente.`,
+      `Excluir "${flow.name}"? Qualquer execução ativa será encerrada imediatamente.`
     );
     if (!yes) return;
     try {
-      const res = await fetch(`/api/flows/${flow.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/flows/${flow.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`Falha ao excluir: ${res.status}`);
       setFlows((prev) => prev.filter((f) => f.id !== flow.id));
-      toast.success("Fluxo excluído.");
+      toast.success('Fluxo excluído.');
     } catch (err) {
       console.error(err);
-      toast.error("Não foi possível excluir o fluxo.");
+      toast.error('Não foi possível excluir o fluxo.');
     }
   }
 
   if (profileLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
       </div>
     );
   }
 
-  if (!isPlatformAdmin) {
+  if (!hasAccess) {
     return <PreviewModuleComingSoon moduleKey="flows" />;
   }
 
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
       </div>
     );
   }
@@ -220,12 +221,12 @@ export default function FlowsPage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold text-foreground">Fluxos</h1>
-            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+            <h1 className="text-foreground text-2xl font-semibold">Fluxos</h1>
+            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-300 uppercase">
               Beta
             </span>
           </div>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className="text-muted-foreground mt-1 text-sm">
             Crie conversas de WhatsApp com ramificações e botões. Ideal para
             menus, perguntas frequentes e triagem antes do atendimento humano.
           </p>
@@ -263,7 +264,7 @@ export default function FlowsPage() {
             `sm:max-w-sm` baked into its default classes. Without the
             sm: prefix our override applies at base only and the
             sm-scoped 384px wins at every real desktop breakpoint. */}
-        <DialogContent className="sm:max-w-4xl bg-popover text-popover-foreground">
+        <DialogContent className="bg-popover text-popover-foreground sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Criar novo fluxo</DialogTitle>
             <DialogDescription className="text-muted-foreground">
@@ -273,7 +274,7 @@ export default function FlowsPage() {
 
           {templates.length > 0 && (
             <div className="space-y-3">
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">
+              <p className="text-muted-foreground text-xs tracking-wide uppercase">
                 Começar por um modelo
               </p>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -285,17 +286,17 @@ export default function FlowsPage() {
                       type="button"
                       onClick={() => handleUseTemplate(t.slug)}
                       disabled={creating}
-                      className="flex flex-col gap-2.5 rounded-lg border border-border bg-background p-4 text-left transition-colors hover:border-primary/40 hover:bg-muted disabled:opacity-50"
+                      className="border-border bg-background hover:border-primary/40 hover:bg-muted flex flex-col gap-2.5 rounded-lg border p-4 text-left transition-colors disabled:opacity-50"
                     >
-                      <Icon className="h-5 w-5 text-primary" />
-                      <span className="text-sm font-semibold text-popover-foreground">
+                      <Icon className="text-primary h-5 w-5" />
+                      <span className="text-popover-foreground text-sm font-semibold">
                         {t.name}
                       </span>
-                      <span className="text-xs leading-relaxed text-muted-foreground">
+                      <span className="text-muted-foreground text-xs leading-relaxed">
                         {t.description}
                       </span>
-                      <span className="mt-auto border-t border-border pt-2 text-[11px] text-muted-foreground">
-                        {t.node_count} {t.node_count === 1 ? "nó" : "nós"}
+                      <span className="border-border text-muted-foreground mt-auto border-t pt-2 text-[11px]">
+                        {t.node_count} {t.node_count === 1 ? 'nó' : 'nós'}
                       </span>
                     </button>
                   );
@@ -304,8 +305,8 @@ export default function FlowsPage() {
             </div>
           )}
 
-          <div className="space-y-2 border-t border-border pt-4">
-            <p className="text-xs uppercase tracking-wide text-muted-foreground">
+          <div className="border-border space-y-2 border-t pt-4">
+            <p className="text-muted-foreground text-xs tracking-wide uppercase">
               Ou começar em branco
             </p>
             <Input
@@ -314,7 +315,7 @@ export default function FlowsPage() {
               placeholder="Ex.: Menu de boas-vindas"
               className="bg-muted"
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleCreate();
+                if (e.key === 'Enter') handleCreate();
               }}
             />
           </div>
@@ -327,7 +328,10 @@ export default function FlowsPage() {
             >
               Cancelar
             </Button>
-            <Button onClick={handleCreate} disabled={!newName.trim() || creating}>
+            <Button
+              onClick={handleCreate}
+              disabled={!newName.trim() || creating}
+            >
               {creating && <Loader2 className="h-4 w-4 animate-spin" />}
               Criar fluxo em branco
             </Button>
@@ -346,17 +350,17 @@ function EmptyState({
   canCreate: boolean;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card/50 px-6 py-16 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-muted">
-        <Workflow className="h-6 w-6 text-muted-foreground" />
+    <div className="border-border bg-card/50 flex flex-col items-center justify-center rounded-lg border border-dashed px-6 py-16 text-center">
+      <div className="bg-muted flex h-14 w-14 items-center justify-center rounded-full">
+        <Workflow className="text-muted-foreground h-6 w-6" />
       </div>
-      <h2 className="mt-4 text-base font-medium text-foreground">
+      <h2 className="text-foreground mt-4 text-base font-medium">
         Nenhum fluxo ainda
       </h2>
-      <p className="mt-1 max-w-md text-sm text-muted-foreground">
+      <p className="text-muted-foreground mt-1 max-w-md text-sm">
         Crie sua primeira conversa: um menu de boas-vindas, consulta de pedido
-        ou FAQ. O cliente toca nos botões e o bot encaminha para a resposta certa
-        ou para o atendente ideal.
+        ou FAQ. O cliente toca nos botões e o bot encaminha para a resposta
+        certa ou para o atendente ideal.
       </p>
       <GatedButton
         canAct={canCreate}
@@ -382,25 +386,25 @@ function FlowCard({
 }) {
   const triggerSummary = describeTrigger(flow);
   const StatusIcon =
-    flow.status === "active"
+    flow.status === 'active'
       ? PlayCircle
-      : flow.status === "archived"
+      : flow.status === 'archived'
         ? Archive
         : PauseCircle;
   return (
-    <div className="flex flex-col rounded-lg border border-border bg-card p-4 transition-colors hover:border-border">
+    <div className="border-border bg-card hover:border-border flex flex-col rounded-lg border p-4 transition-colors">
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Workflow className="h-4 w-4 shrink-0 text-primary" />
-          <h3 className="truncate text-sm font-semibold text-foreground">
+          <Workflow className="text-primary h-4 w-4 shrink-0" />
+          <h3 className="text-foreground truncate text-sm font-semibold">
             {flow.name}
           </h3>
         </div>
         <Badge
           variant="outline"
           className={cn(
-            "shrink-0 gap-1 text-[10px]",
-            STATUS_COLORS[flow.status],
+            'shrink-0 gap-1 text-[10px]',
+            STATUS_COLORS[flow.status]
           )}
         >
           <StatusIcon className="h-3 w-3" />
@@ -408,18 +412,19 @@ function FlowCard({
         </Badge>
       </div>
 
-      <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
+      <p className="text-muted-foreground mt-2 line-clamp-2 text-xs">
         {flow.description || triggerSummary}
       </p>
 
-      <div className="mt-4 flex items-center gap-3 text-[11px] text-muted-foreground">
+      <div className="text-muted-foreground mt-4 flex items-center gap-3 text-[11px]">
         <span className="inline-flex items-center gap-1">
           <MessageSquare className="h-3 w-3" />
-          {flow.execution_count} {flow.execution_count === 1 ? "execução" : "execuções"}
+          {flow.execution_count}{' '}
+          {flow.execution_count === 1 ? 'execução' : 'execuções'}
         </span>
       </div>
 
-      <div className="mt-4 flex items-center justify-end gap-2 border-t border-border pt-3">
+      <div className="border-border mt-4 flex items-center justify-end gap-2 border-t pt-3">
         <Button variant="ghost" size="sm" onClick={onEdit}>
           <Pencil className="h-3.5 w-3.5" />
           Editar
@@ -439,15 +444,16 @@ function FlowCard({
 }
 
 function describeTrigger(flow: FlowRow): string {
-  if (flow.trigger_type === "keyword") {
+  if (flow.trigger_type === 'keyword') {
     const keywords = Array.isArray(flow.trigger_config.keywords)
       ? (flow.trigger_config.keywords as string[])
       : [];
-    if (keywords.length === 0) return "Dispara por palavra-chave (nenhuma definida)";
-    return `Dispara por: ${keywords.join(", ")}`;
+    if (keywords.length === 0)
+      return 'Dispara por palavra-chave (nenhuma definida)';
+    return `Dispara por: ${keywords.join(', ')}`;
   }
-  if (flow.trigger_type === "first_inbound_message") {
-    return "Dispara na primeira mensagem recebida de um contato";
+  if (flow.trigger_type === 'first_inbound_message') {
+    return 'Dispara na primeira mensagem recebida de um contato';
   }
-  return "Disparo manual";
+  return 'Disparo manual';
 }

@@ -1,0 +1,122 @@
+export const PRODUCT_CODES = ['base', 'advanced'] as const;
+
+export type ProductCode = (typeof PRODUCT_CODES)[number];
+
+export const ADVANCED_FEATURE_KEYS = [
+  'broadcasts',
+  'automations',
+  'flows',
+  'agents',
+  'sales_actions',
+  'crm_ai',
+  'advanced_analytics',
+  'google_integrations',
+  'commercial_proposals',
+  'omnichannel',
+] as const;
+
+export type AdvancedFeatureKey = (typeof ADVANCED_FEATURE_KEYS)[number];
+
+export interface ProductEntitlementRow {
+  product_code: string;
+  is_active: boolean;
+  limits?: unknown;
+}
+
+export interface FeatureRolloutRow {
+  feature_key: string;
+  is_enabled: boolean;
+  limits?: unknown;
+}
+
+export interface AccountCapabilities {
+  accountId: string;
+  product: ProductCode;
+  products: Record<ProductCode, boolean>;
+  features: Record<AdvancedFeatureKey, boolean>;
+  limits: Record<string, number | boolean | string | null>;
+  consumption: Record<string, number>;
+  permissions: Record<string, boolean>;
+}
+
+function emptyFeatures(): Record<AdvancedFeatureKey, boolean> {
+  return Object.fromEntries(
+    ADVANCED_FEATURE_KEYS.map((key) => [key, false])
+  ) as Record<AdvancedFeatureKey, boolean>;
+}
+
+function safeObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function mergeLimits(target: AccountCapabilities['limits'], value: unknown) {
+  for (const [key, candidate] of Object.entries(safeObject(value))) {
+    if (
+      candidate === null ||
+      typeof candidate === 'number' ||
+      typeof candidate === 'boolean' ||
+      typeof candidate === 'string'
+    ) {
+      target[key] = candidate;
+    }
+  }
+}
+
+export function createBaseCapabilities(accountId: string): AccountCapabilities {
+  return {
+    accountId,
+    product: 'base',
+    products: { base: true, advanced: false },
+    features: emptyFeatures(),
+    limits: {},
+    consumption: {},
+    permissions: {},
+  };
+}
+
+export function resolveAccountCapabilities(input: {
+  accountId: string;
+  products?: ProductEntitlementRow[] | null;
+  features?: FeatureRolloutRow[] | null;
+}): AccountCapabilities {
+  const capabilities = createBaseCapabilities(input.accountId);
+
+  for (const row of input.products ?? []) {
+    if (row.product_code === 'base') {
+      capabilities.products.base = row.is_active;
+      mergeLimits(capabilities.limits, row.limits);
+    }
+    if (row.product_code === 'advanced') {
+      capabilities.products.advanced = row.is_active;
+      mergeLimits(capabilities.limits, row.limits);
+    }
+  }
+
+  // Base is a permanent safety floor. An absent or malformed row must never
+  // make an existing company lose the CRM it already uses.
+  capabilities.products.base = true;
+  capabilities.product = capabilities.products.advanced ? 'advanced' : 'base';
+
+  for (const row of input.features ?? []) {
+    if (
+      !ADVANCED_FEATURE_KEYS.includes(row.feature_key as AdvancedFeatureKey)
+    ) {
+      continue;
+    }
+    const key = row.feature_key as AdvancedFeatureKey;
+    capabilities.features[key] =
+      capabilities.products.advanced && row.is_enabled === true;
+    mergeLimits(capabilities.limits, row.limits);
+  }
+
+  return capabilities;
+}
+
+export function hasAccountFeature(
+  capabilities: AccountCapabilities | null | undefined,
+  feature: AdvancedFeatureKey
+): boolean {
+  return capabilities?.features[feature] === true;
+}

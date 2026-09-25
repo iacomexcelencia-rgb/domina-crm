@@ -11,13 +11,14 @@ import { PreviewModuleComingSoon } from '@/components/preview/preview-module-com
 type Tab = 'playground' | 'setup';
 
 export default function AgentsPage() {
-  const { isPlatformAdmin, profileLoading } = useAuth();
+  const { hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('agents');
   const [tab, setTab] = useState<Tab>('playground');
   const [decided, setDecided] = useState(false);
 
   // Land first-time users on Setup, returning users on the Playground.
   useEffect(() => {
-    if (profileLoading || !isPlatformAdmin) return;
+    if (profileLoading || !hasAccess) return;
     let cancelled = false;
     (async () => {
       try {
@@ -33,27 +34,27 @@ export default function AgentsPage() {
     return () => {
       cancelled = true;
     };
-  }, [profileLoading, isPlatformAdmin]);
+  }, [profileLoading, hasAccess]);
 
   if (profileLoading) {
     return null;
   }
 
-  if (!isPlatformAdmin) {
+  if (!hasAccess) {
     return <PreviewModuleComingSoon moduleKey="agents" />;
   }
 
   return (
     <div>
       <div className="flex items-center gap-2">
-        <Bot className="h-6 w-6 text-primary" />
-        <h1 className="text-2xl font-bold tracking-tight text-foreground">
+        <Bot className="text-primary h-6 w-6" />
+        <h1 className="text-foreground text-2xl font-bold tracking-tight">
           Agentes IA
         </h1>
       </div>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Configure seu agente de IA com a sua própria chave, teste no ambiente
-        de simulação e depois use nas respostas aos clientes.
+      <p className="text-muted-foreground mt-1 text-sm">
+        Configure seu agente de IA com a sua própria chave, teste no ambiente de
+        simulação e depois use nas respostas aos clientes.
       </p>
 
       {decided && (

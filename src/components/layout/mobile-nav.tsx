@@ -46,10 +46,20 @@ const MORE_ITEMS = [
 ] as const;
 
 const ADMIN_ITEMS = [
-  { href: '/broadcasts', label: 'Campanhas', icon: Megaphone },
-  { href: '/automations', label: 'Automações', icon: Zap },
-  { href: '/flows', label: 'Fluxos', icon: Workflow },
-  { href: '/agents', label: 'Agentes IA', icon: Bot },
+  {
+    href: '/broadcasts',
+    label: 'Campanhas',
+    icon: Megaphone,
+    feature: 'broadcasts',
+  },
+  {
+    href: '/automations',
+    label: 'Automações',
+    icon: Zap,
+    feature: 'automations',
+  },
+  { href: '/flows', label: 'Fluxos', icon: Workflow, feature: 'flows' },
+  { href: '/agents', label: 'Agentes IA', icon: Bot, feature: 'agents' },
 ] as const;
 
 function isRouteActive(pathname: string, href: string) {
@@ -60,11 +70,13 @@ function isRouteActive(pathname: string, href: string) {
 
 export function MobileNav() {
   const pathname = usePathname();
-  const { isPlatformAdmin } = useAuth();
-  const moreActive = [
-    ...MORE_ITEMS,
-    ...(isPlatformAdmin ? ADMIN_ITEMS : []),
-  ].some((item) => isRouteActive(pathname, item.href));
+  const { hasAdvancedFeature } = useAuth();
+  const advancedItems = ADMIN_ITEMS.filter((item) =>
+    hasAdvancedFeature(item.feature)
+  );
+  const moreActive = [...MORE_ITEMS, ...advancedItems].some((item) =>
+    isRouteActive(pathname, item.href)
+  );
 
   return (
     <nav
@@ -124,29 +136,27 @@ export function MobileNav() {
             </SheetDescription>
           </SheetHeader>
           <div className="grid grid-cols-2 gap-2 px-4 pb-4">
-            {[...MORE_ITEMS, ...(isPlatformAdmin ? ADMIN_ITEMS : [])].map(
-              (item) => {
-                const Icon = item.icon;
-                const active = isRouteActive(pathname, item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      'flex min-h-14 items-center gap-3 rounded-2xl border px-3 text-sm font-medium transition-colors',
-                      active
-                        ? 'border-primary/40 bg-primary/10 text-primary'
-                        : 'border-border bg-card text-foreground hover:bg-muted'
-                    )}
-                  >
-                    <span className="bg-muted flex size-9 items-center justify-center rounded-xl">
-                      <Icon className="size-4" />
-                    </span>
-                    {item.label}
-                  </Link>
-                );
-              }
-            )}
+            {[...MORE_ITEMS, ...advancedItems].map((item) => {
+              const Icon = item.icon;
+              const active = isRouteActive(pathname, item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={cn(
+                    'flex min-h-14 items-center gap-3 rounded-2xl border px-3 text-sm font-medium transition-colors',
+                    active
+                      ? 'border-primary/40 bg-primary/10 text-primary'
+                      : 'border-border bg-card text-foreground hover:bg-muted'
+                  )}
+                >
+                  <span className="bg-muted flex size-9 items-center justify-center rounded-xl">
+                    <Icon className="size-4" />
+                  </span>
+                  {item.label}
+                </Link>
+              );
+            })}
           </div>
         </SheetContent>
       </Sheet>

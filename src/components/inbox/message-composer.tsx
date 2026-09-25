@@ -160,7 +160,8 @@ export function MessageComposer({
   // For solo users this is always true — single-owner accounts pass
   // every capability — so the disabled branch is a no-op there.
   const canSend = useCan('send-messages');
-  const { isPlatformAdmin } = useAuth();
+  const { hasAdvancedFeature } = useAuth();
+  const hasAgentAccess = hasAdvancedFeature('agents');
   const readOnly = !canSend || mirrorReadOnly;
   const readOnlyReason = mirrorReadOnly
     ? 'Modo espelhamento: envie pelo WhatsApp no celular'
@@ -642,7 +643,7 @@ export function MessageComposer({
             </GatedButton>
           )}
 
-          {isPlatformAdmin && !mirrorMode && (
+          {hasAgentAccess && !mirrorMode && (
             <GatedButton
               variant="ghost"
               size="sm"
@@ -702,7 +703,7 @@ export function MessageComposer({
       {/* Hint sits outside the flex row so its height doesn't push
           `items-end` buttons below the textarea. Indented to line up
           under the textarea left edge. */}
-      {!draft && !recording && isPlatformAdmin && (
+      {!draft && !recording && hasAgentAccess && (
         <p className="text-muted-foreground mt-1 pl-[5.5rem] text-[10px]">
           Use a IA para rascunhar uma resposta e edite antes de enviar
         </p>

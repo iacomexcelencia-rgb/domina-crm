@@ -1,14 +1,14 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import { Loader2 } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 
-import { FlowEditorShell } from "@/components/flows/flow-editor-shell";
-import type { FlowRow, FlowNodeRow } from "@/lib/flows/types";
-import { useAuth } from "@/hooks/use-auth";
-import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon";
+import { FlowEditorShell } from '@/components/flows/flow-editor-shell';
+import type { FlowRow, FlowNodeRow } from '@/lib/flows/types';
+import { useAuth } from '@/hooks/use-auth';
+import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
 
 /**
  * Flow editor shell.
@@ -25,7 +25,8 @@ import { PreviewModuleComingSoon } from "@/components/preview/preview-module-com
 export default function FlowEditorPage() {
   const router = useRouter();
   const params = useParams<{ id: string }>();
-  const { isPlatformAdmin, profileLoading } = useAuth();
+  const { hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('flows');
 
   const [flow, setFlow] = useState<FlowRow | null>(null);
   const [nodes, setNodes] = useState<FlowNodeRow[]>([]);
@@ -33,7 +34,7 @@ export default function FlowEditorPage() {
   const [notFound, setNotFound] = useState(false);
 
   useEffect(() => {
-    if (profileLoading || !isPlatformAdmin) return;
+    if (profileLoading || !hasAccess) return;
     if (!params.id) return;
     let cancelled = false;
     (async () => {
@@ -64,35 +65,35 @@ export default function FlowEditorPage() {
     return () => {
       cancelled = true;
     };
-  }, [params.id, profileLoading, isPlatformAdmin]);
+  }, [params.id, profileLoading, hasAccess]);
 
   if (profileLoading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
       </div>
     );
   }
 
-  if (!isPlatformAdmin) {
+  if (!hasAccess) {
     return <PreviewModuleComingSoon moduleKey="flows" />;
   }
 
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
       </div>
     );
   }
   if (notFound || !flow) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
-        <p className="text-sm text-muted-foreground">Flow not found.</p>
+        <p className="text-muted-foreground text-sm">Flow not found.</p>
         <button
           type="button"
-          onClick={() => router.push("/flows")}
-          className="text-sm text-primary hover:opacity-80"
+          onClick={() => router.push('/flows')}
+          className="text-primary text-sm hover:opacity-80"
         >
           ← Back to flows
         </button>

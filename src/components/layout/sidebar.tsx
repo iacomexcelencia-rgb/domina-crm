@@ -75,11 +75,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import type { AdvancedFeatureKey } from '@/lib/product-access/capabilities';
 
 interface NavItem {
   href: string;
   label: string;
   icon: typeof LayoutDashboard;
+  feature?: AdvancedFeatureKey;
 }
 
 const navItems: NavItem[] = [
@@ -92,11 +94,21 @@ const navItems: NavItem[] = [
   { href: '/pipelines', label: 'Funis', icon: GitBranch },
 ];
 
-const platformAdminNavItems: NavItem[] = [
-  { href: '/broadcasts', label: 'Campanhas', icon: Megaphone },
-  { href: '/automations', label: 'Automações', icon: Zap },
-  { href: '/flows', label: 'Fluxos', icon: Workflow },
-  { href: '/agents', label: 'Agentes IA', icon: Bot },
+const advancedNavItems: NavItem[] = [
+  {
+    href: '/broadcasts',
+    label: 'Campanhas',
+    icon: Megaphone,
+    feature: 'broadcasts',
+  },
+  {
+    href: '/automations',
+    label: 'Automações',
+    icon: Zap,
+    feature: 'automations',
+  },
+  { href: '/flows', label: 'Fluxos', icon: Workflow, feature: 'flows' },
+  { href: '/agents', label: 'Agentes IA', icon: Bot, feature: 'agents' },
 ];
 
 const bottomNavItems = [
@@ -120,11 +132,15 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
     account,
     accountRole,
     isPlatformAdmin,
+    hasAdvancedFeature,
     signOut,
   } = useAuth();
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   const [collapsed, setCollapsed] = useState(false);
+  const visibleAdvancedNavItems = advancedNavItems.filter(
+    (item) => item.feature && hasAdvancedFeature(item.feature)
+  );
 
   useEffect(() => {
     try {
@@ -311,13 +327,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
             })}
           </ul>
 
-          {isPlatformAdmin ? (
+          {visibleAdvancedNavItems.length > 0 ? (
             <>
               <p className="sidebar-label text-muted-foreground nova:text-white/35 mt-5 mb-2 px-3 text-[10px] font-semibold tracking-[0.16em] uppercase">
                 Recursos avançados
               </p>
               <ul className="flex flex-col gap-1">
-                {platformAdminNavItems.map((item) => {
+                {visibleAdvancedNavItems.map((item) => {
                   const isActive =
                     pathname === item.href ||
                     pathname.startsWith(`${item.href}/`);

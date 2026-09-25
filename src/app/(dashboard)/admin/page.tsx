@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
@@ -70,6 +71,8 @@ interface PlatformAccount {
   subscription_ends_at: string | null;
   manual_billing_note: string | null;
   max_whatsapp_connections: number;
+  advanced_enabled: boolean;
+  advanced_features: Record<string, boolean>;
 }
 
 interface NewCompanyForm {
@@ -85,6 +88,13 @@ const emptyNewCompanyForm: NewCompanyForm = {
   ownerEmail: '',
   temporaryPassword: '',
 };
+
+const AVAILABLE_ADVANCED_FEATURES = [
+  { key: 'broadcasts', label: 'Campanhas' },
+  { key: 'automations', label: 'Automações' },
+  { key: 'flows', label: 'Fluxos' },
+  { key: 'agents', label: 'Agentes IA' },
+] as const;
 
 function generateTemporaryPassword() {
   const alphabet =
@@ -120,6 +130,14 @@ export default function AdminPage() {
     email: string;
     password: string;
   } | null>(null);
+  const [capabilityAccount, setCapabilityAccount] =
+    useState<PlatformAccount | null>(null);
+  const [capabilityAdvanced, setCapabilityAdvanced] = useState(false);
+  const [capabilityFeatures, setCapabilityFeatures] = useState<
+    Record<string, boolean>
+  >({});
+  const [capabilityReason, setCapabilityReason] = useState('');
+  const [savingCapabilities, setSavingCapabilities] = useState(false);
 
   const loadAccounts = async () => {
     setLoading(true);
@@ -212,6 +230,57 @@ export default function AdminPage() {
       )
     );
     setSavingId(null);
+  }
+
+  function openCapabilities(account: PlatformAccount) {
+    setCapabilityAccount(account);
+    setCapabilityAdvanced(account.advanced_enabled);
+    setCapabilityFeatures(account.advanced_features ?? {});
+    setCapabilityReason('');
+  }
+
+  async function saveCapabilities() {
+    if (!capabilityAccount || savingCapabilities) return;
+    setSavingCapabilities(true);
+    setError(null);
+
+    const response = await fetch(
+      `/api/platform/accounts/${capabilityAccount.id}/capabilities`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          advancedEnabled: capabilityAdvanced,
+          features: Object.fromEntries(
+            AVAILABLE_ADVANCED_FEATURES.map(({ key }) => [
+              key,
+              capabilityAdvanced && capabilityFeatures[key] === true,
+            ])
+          ),
+          reason: capabilityReason || 'Alteração pela Central de comando',
+        }),
+      }
+    );
+    const json = await response.json().catch(() => null);
+    if (!response.ok || !json?.capabilities) {
+      setError(json?.error ?? 'Falha ao atualizar o acesso ao Avançado');
+      setSavingCapabilities(false);
+      return;
+    }
+
+    setAccounts((current) =>
+      current.map((account) =>
+        account.id === capabilityAccount.id
+          ? {
+              ...account,
+              advanced_enabled: json.capabilities.products.advanced === true,
+              advanced_features: json.capabilities.features,
+            }
+          : account
+      )
+    );
+    setSavingCapabilities(false);
+    setCapabilityAccount(null);
   }
 
   function resetNewCompanyDialog() {
@@ -525,6 +594,96 @@ export default function AdminPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={!!capabilityAccount}
+        onOpenChange={(open) => {
+          if (!open && !savingCapabilities) setCapabilityAccount(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Produtos e recursos da empresa</DialogTitle>
+            <DialogDescription>
+              {capabilityAccount?.name}. Nada é ativado automaticamente para
+              contas existentes.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <label className="bg-muted/40 flex items-start gap-3 rounded-xl border p-4">
+              <Checkbox
+                checked={capabilityAdvanced}
+                onCheckedChange={(checked) => {
+                  const enabled = checked === true;
+                  setCapabilityAdvanced(enabled);
+                  if (!enabled) setCapabilityFeatures({});
+                }}
+              />
+              <span>
+                <span className="block text-sm font-medium">
+                  DOMINA Avançado
+                </span>
+                <span className="text-muted-foreground block text-xs">
+                  Libera apenas os recursos marcados abaixo.
+                </span>
+              </span>
+            </label>
+
+            <div className="grid gap-2 sm:grid-cols-2">
+              {AVAILABLE_ADVANCED_FEATURES.map((feature) => (
+                <label
+                  key={feature.key}
+                  className="flex items-center gap-3 rounded-lg border p-3 text-sm"
+                >
+                  <Checkbox
+                    checked={
+                      capabilityAdvanced &&
+                      capabilityFeatures[feature.key] === true
+                    }
+                    disabled={!capabilityAdvanced}
+                    onCheckedChange={(checked) =>
+                      setCapabilityFeatures((current) => ({
+                        ...current,
+                        [feature.key]: checked === true,
+                      }))
+                    }
+                  />
+                  {feature.label}
+                </label>
+              ))}
+            </div>
+
+            <div className="grid gap-2">
+              <Label htmlFor="capability-reason">Motivo da alteração</Label>
+              <Input
+                id="capability-reason"
+                value={capabilityReason}
+                onChange={(event) => setCapabilityReason(event.target.value)}
+                maxLength={500}
+                placeholder="Ex.: homologação interna aprovada"
+              />
+              <p className="text-muted-foreground text-xs">
+                A alteração, o responsável e o horário ficam registrados no
+                histórico de auditoria.
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setCapabilityAccount(null)}
+              disabled={savingCapabilities}
+            >
+              Cancelar
+            </Button>
+            <Button onClick={saveCapabilities} disabled={savingCapabilities}>
+              {savingCapabilities ? 'Salvando...' : 'Salvar acesso'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Tabs defaultValue="overview" className="gap-5">
         <TabsList>
           <TabsTrigger value="overview">Visão executiva</TabsTrigger>
@@ -599,6 +758,7 @@ export default function AdminPage() {
                     <TableHead>Empresa</TableHead>
                     <TableHead>Dono</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Produto</TableHead>
                     <TableHead>Plano</TableHead>
                     <TableHead>Vencimento</TableHead>
                     <TableHead>WhatsApps</TableHead>
@@ -652,6 +812,16 @@ export default function AdminPage() {
                             ))}
                           </SelectContent>
                         </Select>
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => openCapabilities(account)}
+                        >
+                          <SlidersHorizontal className="size-4" />
+                          {account.advanced_enabled ? 'Avançado' : 'Base'}
+                        </Button>
                       </TableCell>
                       <TableCell>
                         {account.billing_status === 'active' ? (

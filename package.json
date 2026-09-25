@@ -33,6 +33,8 @@
     "start": "next start",
     "mirror:dev": "tsx watch workers/whatsapp-mirror/index.mts",
     "mirror:start": "tsx workers/whatsapp-mirror/index.mts",
+    "jobs:dev": "tsx watch workers/domina-jobs/index.mts",
+    "jobs:start": "tsx workers/domina-jobs/index.mts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "security:audit": "node scripts/security-audit-web.mjs",

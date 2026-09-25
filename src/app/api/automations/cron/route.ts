@@ -1,7 +1,8 @@
-import { NextResponse } from 'next/server'
-import { supabaseAdmin } from '@/lib/automations/admin-client'
-import { resumePendingExecution } from '@/lib/automations/engine'
-import type { AutomationContext } from '@/lib/automations/engine'
+import { NextResponse } from 'next/server';
+import { supabaseAdmin } from '@/lib/automations/admin-client';
+import { resumePendingExecution } from '@/lib/automations/engine';
+import type { AutomationContext } from '@/lib/automations/engine';
+import { isAccountFeatureEnabled } from '@/lib/product-access/runtime';
 
 /**
  * Drain due `automation_pending_executions` rows. Meant to be hit
@@ -15,37 +16,47 @@ import type { AutomationContext } from '@/lib/automations/engine'
  * two-step UPDATE-by-id.
  */
 export async function GET(request: Request) {
-  const expected = process.env.AUTOMATION_CRON_SECRET
+  const expected = process.env.AUTOMATION_CRON_SECRET;
   if (!expected) {
-    return NextResponse.json({ error: 'cron not configured' }, { status: 503 })
+    return NextResponse.json({ error: 'cron not configured' }, { status: 503 });
   }
-  const supplied = request.headers.get('x-cron-secret')
+  const supplied = request.headers.get('x-cron-secret');
   if (supplied !== expected) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const admin = supabaseAdmin()
+  const admin = supabaseAdmin();
   const { data: due, error } = await admin
     .from('automation_pending_executions')
     .select('*')
     .eq('status', 'pending')
     .lte('run_at', new Date().toISOString())
     .order('run_at', { ascending: true })
-    .limit(50)
+    .limit(50);
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  if (!due || due.length === 0) return NextResponse.json({ processed: 0 })
+  if (error)
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!due || due.length === 0) return NextResponse.json({ processed: 0 });
 
-  let processed = 0
+  let processed = 0;
   for (const row of due) {
+    if (
+      !(await isAccountFeatureEnabled(
+        admin,
+        row.account_id as string,
+        'automations'
+      ))
+    ) {
+      continue;
+    }
     const { data: claim } = await admin
       .from('automation_pending_executions')
       .update({ status: 'running' })
       .eq('id', row.id)
       .eq('status', 'pending')
       .select('id')
-      .maybeSingle()
-    if (!claim) continue
+      .maybeSingle();
+    if (!claim) continue;
 
     await resumePendingExecution({
       id: row.id as string,
@@ -60,9 +71,9 @@ export async function GET(request: Request) {
       branch: (row.branch as 'yes' | 'no' | null) ?? null,
       next_step_position: row.next_step_position as number,
       context: (row.context as AutomationContext) ?? {},
-    })
-    processed++
+    });
+    processed++;
   }
 
-  return NextResponse.json({ processed })
+  return NextResponse.json({ processed });
 }

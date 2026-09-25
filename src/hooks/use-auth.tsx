@@ -30,6 +30,13 @@ import {
   isAccountRole,
   type AccountRole,
 } from '@/lib/auth/roles';
+import {
+  createBaseCapabilities,
+  hasAccountFeature,
+  resolveAccountCapabilities,
+  type AccountCapabilities,
+  type AdvancedFeatureKey,
+} from '@/lib/product-access/capabilities';
 
 interface Profile {
   id: string;
@@ -130,6 +137,10 @@ interface AuthContextValue {
   canSendMessages: boolean;
   /** True if the caller is a global DOMINA CRM platform admin. */
   isPlatformAdmin: boolean;
+  /** Fail-closed product and per-feature access for the current company. */
+  capabilities: AccountCapabilities | null;
+  /** True only when Advanced and the requested company rollout are active. */
+  hasAdvancedFeature: (feature: AdvancedFeatureKey) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -144,6 +155,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [account, setAccount] = useState<AccountSummary | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [capabilities, setCapabilities] = useState<AccountCapabilities | null>(
+    null
+  );
   const [loading, setLoading] = useState(true);
   // Tracked separately from `loading`. The session settles fast (one
   // local cookie read); the profile fetch crosses the network and
@@ -218,17 +232,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // (with account_id / account_role) still resolves even if the
         // account name lookup itself can't.
         let accountRow: AccountSummary | null = null;
+        let accountCapabilities: AccountCapabilities | null = null;
         let platformAdmin = false;
         if (data.account_id) {
-          const { data: account, error: accountErr } = await supabase
-            .from('accounts')
-            // default_currency added in migration 021; narrowed to the
-            // USD fallback below for older schemas where it reads null.
-            .select(
-              'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, max_whatsapp_connections, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
-            )
-            .eq('id', data.account_id)
-            .maybeSingle();
+          const [accountResult, productsResult, featuresResult] =
+            await Promise.all([
+              supabase
+                .from('accounts')
+                // default_currency added in migration 021; narrowed to the
+                // USD fallback below for older schemas where it reads null.
+                .select(
+                  'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, max_whatsapp_connections, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
+                )
+                .eq('id', data.account_id)
+                .maybeSingle(),
+              supabase
+                .from('account_product_entitlements')
+                .select('product_code, is_active, limits')
+                .eq('account_id', data.account_id),
+              supabase
+                .from('account_feature_rollouts')
+                .select('feature_key, is_enabled, limits')
+                .eq('account_id', data.account_id),
+            ]);
+          const { data: account, error: accountErr } = accountResult;
           if (accountErr) {
             console.error('[AuthProvider] fetchAccount error:', {
               message: accountErr.message,
@@ -278,6 +305,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 account.mirror_send_beta_enabled === true,
             };
           }
+
+          accountCapabilities = createBaseCapabilities(data.account_id);
+          if (productsResult.error || featuresResult.error) {
+            console.error('[AuthProvider] fetchCapabilities error:', {
+              products: productsResult.error,
+              features: featuresResult.error,
+            });
+          } else {
+            accountCapabilities = resolveAccountCapabilities({
+              accountId: data.account_id,
+              products: productsResult.data,
+              features: featuresResult.data,
+            });
+          }
         }
 
         const { data: platformRow, error: platformErr } = await supabase
@@ -323,10 +364,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           account_role: accountRole,
         });
         setAccount(accountRow);
+        setCapabilities(accountCapabilities);
         setIsPlatformAdmin(platformAdmin);
       } else {
         lastFetchedUserIdRef.current = null;
         setIsPlatformAdmin(false);
+        setCapabilities(null);
       }
     } catch (err) {
       console.error('[AuthProvider] fetchProfile threw:', err);
@@ -400,6 +443,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(null);
         setAccount(null);
         setIsPlatformAdmin(false);
+        setCapabilities(null);
         setProfileLoading(false);
       }
 
@@ -444,6 +488,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null);
     setAccount(null);
     setIsPlatformAdmin(false);
+    setCapabilities(null);
     window.location.href = '/login';
   }, []);
 
@@ -504,6 +549,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [profile?.account_role, profile?.account_id]);
 
+  const hasAdvancedFeature = useCallback(
+    (feature: AdvancedFeatureKey) => hasAccountFeature(capabilities, feature),
+    [capabilities]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -517,6 +567,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         account,
         defaultCurrency: account?.default_currency ?? DEFAULT_CURRENCY,
         isPlatformAdmin,
+        capabilities,
+        hasAdvancedFeature,
         ...derived,
       }}
     >
@@ -548,6 +600,8 @@ export function useAuth(): AuthContextValue {
       updateUiExperience: async () => false,
       account: null,
       isPlatformAdmin: false,
+      capabilities: null,
+      hasAdvancedFeature: () => false,
       defaultCurrency: DEFAULT_CURRENCY,
       accountId: null,
       accountRole: null,

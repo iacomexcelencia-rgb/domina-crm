@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AuthProvider, useAuth } from '@/hooks/use-auth';
 import { Sidebar } from '@/components/layout/sidebar';
@@ -29,23 +29,32 @@ const ADMIN_DEV_WARMUP_ROUTES = [
 ] as const;
 
 function DevRouteWarmup() {
-  const { isPlatformAdmin, profileLoading } = useAuth();
+  const { capabilities, profileLoading } = useAuth();
+  const advancedRoutes = useMemo(
+    () =>
+      ADMIN_DEV_WARMUP_ROUTES.filter((route) => {
+        const feature = route.slice(1) as keyof NonNullable<
+          typeof capabilities
+        >['features'];
+        return capabilities?.features[feature] === true;
+      }),
+    [capabilities]
+  );
 
   useEffect(() => {
     if (process.env.NODE_ENV !== 'development') return;
     if (profileLoading) return;
 
-    const marker = isPlatformAdmin
-      ? 'domina-crm.dev-routes-warmed.admin.v2'
-      : 'domina-crm.dev-routes-warmed.core.v2';
+    const marker =
+      advancedRoutes.length > 0
+        ? 'domina-crm.dev-routes-warmed.admin.v2'
+        : 'domina-crm.dev-routes-warmed.core.v2';
     if (sessionStorage.getItem(marker)) return;
     sessionStorage.setItem(marker, '1');
 
     let started = false;
     const warmRoutes = async () => {
-      const routes = isPlatformAdmin
-        ? [...CORE_DEV_WARMUP_ROUTES, ...ADMIN_DEV_WARMUP_ROUTES]
-        : CORE_DEV_WARMUP_ROUTES;
+      const routes = [...CORE_DEV_WARMUP_ROUTES, ...advancedRoutes];
       for (const route of routes) {
         try {
           await fetch(route, {
@@ -74,7 +83,7 @@ function DevRouteWarmup() {
         sessionStorage.removeItem(marker);
       }
     };
-  }, [profileLoading, isPlatformAdmin]);
+  }, [profileLoading, advancedRoutes]);
 
   return null;
 }

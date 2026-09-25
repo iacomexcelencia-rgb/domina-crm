@@ -44,15 +44,24 @@ export async function GET(request: Request) {
     }
 
     const accountIds = (accounts ?? []).map((account) => account.id);
-    const { data: profiles, error: profilesErr } = await admin
-      .from('profiles')
-      .select('account_id, user_id, full_name, email, account_role')
-      .in(
-        'account_id',
-        accountIds.length
-          ? accountIds
-          : ['00000000-0000-0000-0000-000000000000']
-      );
+    const ids = accountIds.length
+      ? accountIds
+      : ['00000000-0000-0000-0000-000000000000'];
+    const [profilesResult, productsResult, featuresResult] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('account_id, user_id, full_name, email, account_role')
+        .in('account_id', ids),
+      admin
+        .from('account_product_entitlements')
+        .select('account_id, product_code, is_active')
+        .in('account_id', ids),
+      admin
+        .from('account_feature_rollouts')
+        .select('account_id, feature_key, is_enabled')
+        .in('account_id', ids),
+    ]);
+    const { data: profiles, error: profilesErr } = profilesResult;
 
     if (profilesErr) {
       console.error(
@@ -61,6 +70,16 @@ export async function GET(request: Request) {
       );
       return NextResponse.json(
         { error: 'Failed to load account members' },
+        { status: 500 }
+      );
+    }
+    if (productsResult.error || featuresResult.error) {
+      console.error('[GET /api/platform/accounts] capabilities error:', {
+        products: productsResult.error,
+        features: featuresResult.error,
+      });
+      return NextResponse.json(
+        { error: 'Failed to load account capabilities' },
         { status: 500 }
       );
     }
@@ -84,6 +103,20 @@ export async function GET(request: Request) {
         owner_email: owner?.email ?? null,
         owner_name: owner?.full_name ?? null,
         member_count: members.length,
+        advanced_enabled: (productsResult.data ?? []).some(
+          (product) =>
+            product.account_id === account.id &&
+            product.product_code === 'advanced' &&
+            product.is_active === true
+        ),
+        advanced_features: Object.fromEntries(
+          (featuresResult.data ?? [])
+            .filter((feature) => feature.account_id === account.id)
+            .map((feature) => [
+              feature.feature_key,
+              feature.is_enabled === true,
+            ])
+        ),
       };
     });
 

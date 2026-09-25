@@ -1,8 +1,8 @@
-"use client"
+'use client';
 
-import { useEffect, useState } from "react"
-import { useRouter } from "next/navigation"
-import { toast } from "sonner"
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import {
   Zap,
   Plus,
@@ -16,22 +16,22 @@ import {
   Users,
   PhoneCall,
   Loader2,
-} from "lucide-react"
+} from 'lucide-react';
 
-import { createClient } from "@/lib/supabase/client"
-import { useAuth } from "@/hooks/use-auth"
-import { useCan } from "@/hooks/use-can"
-import type { Automation } from "@/types"
-import { Button } from "@/components/ui/button"
-import { GatedButton } from "@/components/ui/gated-button"
-import { Switch } from "@/components/ui/switch"
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/hooks/use-auth';
+import { useCan } from '@/hooks/use-can';
+import type { Automation } from '@/types';
+import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
+import { Switch } from '@/components/ui/switch';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+} from '@/components/ui/dropdown-menu';
 import {
   Dialog,
   DialogContent,
@@ -39,116 +39,132 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog"
-import { AUTOMATION_TEMPLATES, type TemplateSlug } from "@/lib/automations/templates"
-import { triggerMeta, formatRelative } from "@/lib/automations/trigger-meta"
-import { cn } from "@/lib/utils"
-import { PreviewModuleComingSoon } from "@/components/preview/preview-module-coming-soon"
+} from '@/components/ui/dialog';
+import {
+  AUTOMATION_TEMPLATES,
+  type TemplateSlug,
+} from '@/lib/automations/templates';
+import { triggerMeta, formatRelative } from '@/lib/automations/trigger-meta';
+import { cn } from '@/lib/utils';
+import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
 
 const TEMPLATE_ORDER: TemplateSlug[] = [
-  "welcome_message",
-  "out_of_office",
-  "lead_qualifier",
-  "follow_up_reminder",
-]
+  'welcome_message',
+  'out_of_office',
+  'lead_qualifier',
+  'follow_up_reminder',
+];
 
 const TEMPLATE_ICON: Record<TemplateSlug, typeof Zap> = {
   welcome_message: MessageCircle,
   out_of_office: Clock,
   lead_qualifier: Users,
   follow_up_reminder: PhoneCall,
-}
+};
 
 export default function AutomationsPage() {
-  const router = useRouter()
-  const { isPlatformAdmin, profileLoading } = useAuth()
-  const canCreate = useCan("send-messages")
-  const [automations, setAutomations] = useState<Automation[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<Automation | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  const router = useRouter();
+  const { hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('automations');
+  const canCreate = useCan('send-messages');
+  const [automations, setAutomations] = useState<Automation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Automation | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   async function load() {
     try {
-      const supabase = createClient()
+      const supabase = createClient();
       const { data, error: fetchErr } = await supabase
-        .from("automations")
-        .select("*")
-        .order("created_at", { ascending: false })
-      if (fetchErr) throw fetchErr
-      setAutomations((data ?? []) as Automation[])
+        .from('automations')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (fetchErr) throw fetchErr;
+      setAutomations((data ?? []) as Automation[]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível carregar as automações")
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível carregar as automações'
+      );
     }
   }
 
   useEffect(() => {
-    if (profileLoading || !isPlatformAdmin) return
-    load()
-  }, [profileLoading, isPlatformAdmin])
+    if (profileLoading || !hasAccess) return;
+    load();
+  }, [profileLoading, hasAccess]);
 
   async function toggleActive(a: Automation, next: boolean) {
     // Optimistic flip so the switch feels instant.
-    setAutomations((prev) =>
-      prev?.map((x) => (x.id === a.id ? { ...x, is_active: next } : x)) ?? prev,
-    )
+    setAutomations(
+      (prev) =>
+        prev?.map((x) => (x.id === a.id ? { ...x, is_active: next } : x)) ??
+        prev
+    );
     const res = await fetch(`/api/automations/${a.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ is_active: next }),
-    })
+    });
     if (!res.ok) {
       // Roll back on error.
-      setAutomations((prev) =>
-        prev?.map((x) => (x.id === a.id ? { ...x, is_active: !next } : x)) ?? prev,
-      )
-      const body = await res.json().catch(() => ({}))
-      toast.error(body?.error ?? "Não foi possível atualizar")
-      return
+      setAutomations(
+        (prev) =>
+          prev?.map((x) => (x.id === a.id ? { ...x, is_active: !next } : x)) ??
+          prev
+      );
+      const body = await res.json().catch(() => ({}));
+      toast.error(body?.error ?? 'Não foi possível atualizar');
+      return;
     }
-    toast.success(next ? "Automação ativada" : "Automação pausada")
+    toast.success(next ? 'Automação ativada' : 'Automação pausada');
   }
 
   async function duplicate(a: Automation) {
-    const res = await fetch(`/api/automations/${a.id}/duplicate`, { method: "POST" })
+    const res = await fetch(`/api/automations/${a.id}/duplicate`, {
+      method: 'POST',
+    });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      toast.error(body?.error ?? "Não foi possível duplicar")
-      return
+      const body = await res.json().catch(() => ({}));
+      toast.error(body?.error ?? 'Não foi possível duplicar');
+      return;
     }
-    toast.success("Automação duplicada")
-    load()
+    toast.success('Automação duplicada');
+    load();
   }
 
   async function confirmDelete() {
-    if (!pendingDelete) return
-    setDeleting(true)
-    const res = await fetch(`/api/automations/${pendingDelete.id}`, { method: "DELETE" })
-    setDeleting(false)
+    if (!pendingDelete) return;
+    setDeleting(true);
+    const res = await fetch(`/api/automations/${pendingDelete.id}`, {
+      method: 'DELETE',
+    });
+    setDeleting(false);
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      toast.error(body?.error ?? "Não foi possível excluir")
-      return
+      const body = await res.json().catch(() => ({}));
+      toast.error(body?.error ?? 'Não foi possível excluir');
+      return;
     }
-    toast.success("Automação excluída")
-    setPendingDelete(null)
-    load()
+    toast.success('Automação excluída');
+    setPendingDelete(null);
+    load();
   }
 
   async function startFromTemplate(slug: TemplateSlug) {
-    router.push(`/automations/new?template=${slug}`)
+    router.push(`/automations/new?template=${slug}`);
   }
 
   if (profileLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        <Loader2 className="text-primary h-6 w-6 animate-spin" />
       </div>
-    )
+    );
   }
 
-  if (!isPlatformAdmin) {
-    return <PreviewModuleComingSoon moduleKey="automations" />
+  if (!hasAccess) {
+    return <PreviewModuleComingSoon moduleKey="automations" />;
   }
 
   if (error) {
@@ -159,32 +175,33 @@ export default function AutomationsPage() {
           Tentar novamente
         </Button>
       </div>
-    )
+    );
   }
 
   if (automations === null) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        <Loader2 className="text-primary h-6 w-6 animate-spin" />
       </div>
-    )
+    );
   }
 
-  const showTemplates = automations.length < 3
+  const showTemplates = automations.length < 3;
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Automações</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Crie fluxos de trabalho que reagem automaticamente aos eventos do WhatsApp.
+          <h1 className="text-foreground text-2xl font-bold">Automações</h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Crie fluxos de trabalho que reagem automaticamente aos eventos do
+            WhatsApp.
           </p>
         </div>
         <GatedButton
           canAct={canCreate}
           gateReason="criar automações"
-          onClick={() => router.push("/automations/new")}
+          onClick={() => router.push('/automations/new')}
           className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
           <Plus className="h-4 w-4" />
@@ -194,36 +211,44 @@ export default function AutomationsPage() {
 
       {showTemplates && (
         <section>
-          <h2 className="mb-3 text-sm font-semibold text-muted-foreground">Modelos para começar rápido</h2>
+          <h2 className="text-muted-foreground mb-3 text-sm font-semibold">
+            Modelos para começar rápido
+          </h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             {TEMPLATE_ORDER.map((slug) => {
-              const t = AUTOMATION_TEMPLATES[slug]
-              const Icon = TEMPLATE_ICON[slug]
+              const t = AUTOMATION_TEMPLATES[slug];
+              const Icon = TEMPLATE_ICON[slug];
               return (
                 <button
                   key={slug}
                   onClick={() => startFromTemplate(slug)}
-                  className="group flex flex-col items-start rounded-xl border border-border bg-card p-4 text-left transition-colors hover:border-primary/50 hover:bg-card/80"
+                  className="group border-border bg-card hover:border-primary/50 hover:bg-card/80 flex flex-col items-start rounded-xl border p-4 text-left transition-colors"
                 >
-                  <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary group-hover:bg-primary/15">
+                  <div className="bg-primary/10 text-primary group-hover:bg-primary/15 mb-3 flex h-9 w-9 items-center justify-center rounded-lg">
                     <Icon className="h-5 w-5" />
                   </div>
-                  <div className="text-sm font-semibold text-foreground">{t.name}</div>
-                  <p className="mt-1 text-xs text-muted-foreground">{t.description}</p>
+                  <div className="text-foreground text-sm font-semibold">
+                    {t.name}
+                  </div>
+                  <p className="text-muted-foreground mt-1 text-xs">
+                    {t.description}
+                  </p>
                 </button>
-              )
+              );
             })}
           </div>
         </section>
       )}
 
       {automations.length === 0 ? (
-        <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-card/40">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-            <Zap className="h-6 w-6 text-primary" />
+        <div className="border-border bg-card/40 flex h-48 flex-col items-center justify-center rounded-xl border border-dashed">
+          <div className="bg-primary/10 flex h-12 w-12 items-center justify-center rounded-xl">
+            <Zap className="text-primary h-6 w-6" />
           </div>
-          <p className="mt-3 text-sm font-medium text-foreground">Nenhuma automação ainda</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="text-foreground mt-3 text-sm font-medium">
+            Nenhuma automação ainda
+          </p>
+          <p className="text-muted-foreground mt-1 text-xs">
             Escolha um modelo acima ou crie uma do zero.
           </p>
         </div>
@@ -243,14 +268,17 @@ export default function AutomationsPage() {
         </ul>
       )}
 
-      <Dialog open={!!pendingDelete} onOpenChange={(v) => !v && setPendingDelete(null)}>
+      <Dialog
+        open={!!pendingDelete}
+        onOpenChange={(v) => !v && setPendingDelete(null)}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Excluir automação</DialogTitle>
             <DialogDescription>
-              Isso remove permanentemente{" "}
-              <span className="text-foreground">{pendingDelete?.name}</span> e seu histórico
-              de execução. Esta ação não pode ser desfeita.
+              Isso remove permanentemente{' '}
+              <span className="text-foreground">{pendingDelete?.name}</span> e
+              seu histórico de execução. Esta ação não pode ser desfeita.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -266,14 +294,18 @@ export default function AutomationsPage() {
               onClick={confirmDelete}
               disabled={deleting}
             >
-              {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
               Excluir
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
-  )
+  );
 }
 
 function AutomationCard({
@@ -284,22 +316,22 @@ function AutomationCard({
   onLogs,
   onDelete,
 }: {
-  automation: Automation
-  onToggle: (next: boolean) => void
-  onEdit: () => void
-  onDuplicate: () => void
-  onLogs: () => void
-  onDelete: () => void
+  automation: Automation;
+  onToggle: (next: boolean) => void;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onLogs: () => void;
+  onDelete: () => void;
 }) {
-  const meta = triggerMeta(automation.trigger_type)
+  const meta = triggerMeta(automation.trigger_type);
   return (
-    <li className="rounded-xl border border-border bg-card transition-colors hover:border-border">
+    <li className="border-border bg-card hover:border-border rounded-xl border transition-colors">
       <div className="flex items-center gap-4 p-4">
         <div
-          className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-primary/10"
+          className="bg-primary/10 flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg"
           aria-hidden
         >
-          <Zap className="h-5 w-5 text-primary" />
+          <Zap className="text-primary h-5 w-5" />
         </div>
 
         <button
@@ -308,30 +340,33 @@ function AutomationCard({
           className="min-w-0 flex-1 text-left"
         >
           <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">
+            <span className="text-foreground truncate text-sm font-semibold">
               {automation.name}
             </span>
             {automation.is_active && (
               <span className="relative flex h-2 w-2" aria-label="active">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+                <span className="bg-primary absolute inline-flex h-full w-full animate-ping rounded-full opacity-75" />
+                <span className="bg-primary relative inline-flex h-2 w-2 rounded-full" />
               </span>
             )}
           </div>
           {automation.description && (
-            <p className="mt-0.5 truncate text-xs text-muted-foreground">{automation.description}</p>
+            <p className="text-muted-foreground mt-0.5 truncate text-xs">
+              {automation.description}
+            </p>
           )}
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <div className="text-muted-foreground mt-2 flex flex-wrap items-center gap-2 text-xs">
             <span
               className={cn(
-                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                meta.pillClass,
+                'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+                meta.pillClass
               )}
             >
               {meta.label}
             </span>
             <span className="tabular-nums">
-              {automation.execution_count} execução{automation.execution_count === 1 ? "" : "ões"}
+              {automation.execution_count} execução
+              {automation.execution_count === 1 ? '' : 'ões'}
             </span>
             <span aria-hidden>·</span>
             <span>última {formatRelative(automation.last_executed_at)}</span>
@@ -342,13 +377,13 @@ function AutomationCard({
           <Switch
             checked={automation.is_active}
             onCheckedChange={(v) => onToggle(!!v)}
-            aria-label={automation.is_active ? "Desativar" : "Ativar"}
+            aria-label={automation.is_active ? 'Desativar' : 'Ativar'}
           />
 
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label="Abrir menu"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[popup-open]:bg-muted"
+              className="text-muted-foreground hover:bg-muted hover:text-foreground data-[popup-open]:bg-muted inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors"
             >
               <MoreVertical className="h-4 w-4" />
             </DropdownMenuTrigger>
@@ -375,5 +410,5 @@ function AutomationCard({
         </div>
       </div>
     </li>
-  )
+  );
 }

@@ -25,6 +25,7 @@
 import { after } from 'next/server';
 
 import { requireApiKey } from '@/lib/auth/api-context';
+import { isAccountFeatureEnabled } from '@/lib/product-access/runtime';
 
 // The `after()` fan-out below sends to every recipient sequentially and
 // runs within this route's max duration (the same constraint the
@@ -46,21 +47,14 @@ import {
 export async function POST(request: Request) {
   try {
     const ctx = await requireApiKey(request, 'broadcasts:send');
-    if (!ctx.createdBy) {
-      throw forbidden(
-        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
-      );
-    }
-    const { data: platformAdmin } = await ctx.supabase
-      .from('platform_admins')
-      .select('user_id')
-      .eq('user_id', ctx.createdBy)
-      .eq('is_active', true)
-      .maybeSingle();
-    if (!platformAdmin) {
-      throw forbidden(
-        'Campanhas estão em breve e só podem ser usadas por administradores globais do DOMINA CRM.'
-      );
+    if (
+      !(await isAccountFeatureEnabled(
+        ctx.supabase,
+        ctx.accountId,
+        'broadcasts'
+      ))
+    ) {
+      throw forbidden('Campanhas não estão ativas para esta empresa.');
     }
 
     const body = (await request.json().catch(() => null)) as Record<
@@ -77,18 +71,23 @@ export async function POST(request: Request) {
 
     const auditUserId = await resolveAuditUserId(ctx.supabase, ctx.accountId);
 
-    const plan = await createBroadcast(ctx.supabase, ctx.accountId, auditUserId, {
-      name: typeof body.name === 'string' ? body.name : null,
-      templateName,
-      templateLanguage:
-        typeof body.template_language === 'string'
-          ? body.template_language
-          : null,
-      recipients: recipients.map((r) => ({
-        to: typeof r?.to === 'string' ? r.to : '',
-        params: Array.isArray(r?.params) ? r.params : undefined,
-      })),
-    });
+    const plan = await createBroadcast(
+      ctx.supabase,
+      ctx.accountId,
+      auditUserId,
+      {
+        name: typeof body.name === 'string' ? body.name : null,
+        templateName,
+        templateLanguage:
+          typeof body.template_language === 'string'
+            ? body.template_language
+            : null,
+        recipients: recipients.map((r) => ({
+          to: typeof r?.to === 'string' ? r.to : '',
+          params: Array.isArray(r?.params) ? r.params : undefined,
+        })),
+      }
+    );
 
     // Fan out after the response is sent. Uses the same service-role
     // client — no request-scoped auth needed for the Meta calls or
