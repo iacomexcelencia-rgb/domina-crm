@@ -1,18 +1,20 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Bot, Sparkles, Settings2 } from 'lucide-react';
+import { Bot, Coins, Sparkles, Settings2 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { AiPlayground } from '@/components/agents/ai-playground';
 import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
 import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
+import { ManagedAiSettings } from '@/components/agents/managed-ai-settings';
 
-type Tab = 'playground' | 'setup';
+type Tab = 'playground' | 'setup' | 'managed';
 
 export default function AgentsPage() {
   const { hasAdvancedFeature, profileLoading } = useAuth();
   const hasAccess = hasAdvancedFeature('agents');
+  const hasManagedAi = hasAdvancedFeature('crm_ai');
   const [tab, setTab] = useState<Tab>('playground');
   const [decided, setDecided] = useState(false);
 
@@ -70,6 +72,11 @@ export default function AgentsPage() {
             <TabsTrigger value="setup">
               <Settings2 className="mr-1.5 h-4 w-4" /> Configuração
             </TabsTrigger>
+            {hasManagedAi && (
+              <TabsTrigger value="managed">
+                <Coins className="mr-1.5 h-4 w-4" /> Créditos e autonomia
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="playground" className="mt-4">
@@ -79,6 +86,12 @@ export default function AgentsPage() {
           <TabsContent value="setup" className="mt-4">
             <AiConfig />
           </TabsContent>
+
+          {hasManagedAi && (
+            <TabsContent value="managed" className="mt-4">
+              <ManagedAiSettings />
+            </TabsContent>
+          )}
         </Tabs>
       )}
     </div>
