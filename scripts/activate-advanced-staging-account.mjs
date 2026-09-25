@@ -7,12 +7,17 @@ const activateInternalBilling = process.argv.includes(
   '--activate-internal-billing',
 );
 const enableSalesActions = process.argv.includes('--enable-sales-actions');
+const enableCrmAi = process.argv.includes('--enable-crm-ai');
+const configureManagedAiPreview = process.argv.includes(
+  '--configure-managed-ai-preview',
+);
 const enabledFeatures = [
   'broadcasts',
   'automations',
   'flows',
   'agents',
   ...(enableSalesActions ? ['sales_actions'] : []),
+  ...(enableCrmAi ? ['crm_ai'] : []),
 ];
 
 if (!url || !serviceRoleKey || !email) {
@@ -99,6 +104,28 @@ for (const featureKey of enabledFeatures) {
   if (error) throw error;
 }
 
+if (configureManagedAiPreview) {
+  if (!enableCrmAi) {
+    throw new Error(
+      '--configure-managed-ai-preview requires --enable-crm-ai',
+    );
+  }
+
+  const { error } = await admin.rpc('set_account_ai_policy', {
+    target_account_id: accountId,
+    target_managed_ai_enabled: false,
+    target_monthly_included_credits: 1000,
+    target_spend_alert_percent: 80,
+    target_allow_fill_empty_fields: false,
+    target_allow_create_tasks: false,
+    target_allow_update_score: false,
+    target_allow_assign_responsible: false,
+    actor_user_id: targetUser.id,
+    change_reason: 'Internal staging preview without provider access',
+  });
+  if (error) throw error;
+}
+
 const [whatsappConfigs, backgroundJobs] = await Promise.all([
   admin
     .from('whatsapp_config')
@@ -120,6 +147,7 @@ console.log(
     product: 'advanced',
     internalBillingActive: activateInternalBilling,
     enabledFeatures,
+    managedAiPreviewConfigured: configureManagedAiPreview,
     whatsappConnections: whatsappConfigs.count ?? 0,
     backgroundJobs: backgroundJobs.count ?? 0,
   })
