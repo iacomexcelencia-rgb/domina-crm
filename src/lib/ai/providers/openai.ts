@@ -11,6 +11,20 @@ const OPENAI_URL = 'https://api.openai.com/v1/chat/completions'
 
 interface OpenAiResponse {
   choices?: { message?: { content?: string } }[]
+  usage?: {
+    prompt_tokens?: number
+    completion_tokens?: number
+    total_tokens?: number
+  }
+}
+
+export interface OpenAiGeneration {
+  text: string
+  usage: {
+    inputTokens: number
+    outputTokens: number
+    totalTokens: number
+  }
 }
 
 /**
@@ -19,7 +33,24 @@ interface OpenAiResponse {
  * `generateReply`).
  */
 export async function generateOpenAi(args: ProviderArgs): Promise<string> {
-  const { apiKey, model, systemPrompt, messages, timeoutMs } = args
+  return (await generateOpenAiTracked(args)).text
+}
+
+/**
+ * Managed-AI variant that keeps the provider token counters needed by the
+ * credit ledger. The BYOK surface above intentionally stays unchanged.
+ */
+export async function generateOpenAiTracked(
+  args: ProviderArgs,
+): Promise<OpenAiGeneration> {
+  const {
+    apiKey,
+    model,
+    systemPrompt,
+    messages,
+    timeoutMs,
+    maxOutputTokens = MAX_OUTPUT_TOKENS,
+  } = args
 
   let res: Response
   try {
@@ -35,7 +66,7 @@ export async function generateOpenAi(args: ProviderArgs): Promise<string> {
           { role: 'system', content: systemPrompt },
           ...mergeConsecutive(messages),
         ],
-        max_completion_tokens: MAX_OUTPUT_TOKENS,
+        max_completion_tokens: Math.min(MAX_OUTPUT_TOKENS, maxOutputTokens),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -54,5 +85,15 @@ export async function generateOpenAi(args: ProviderArgs): Promise<string> {
       code: 'empty_response',
     })
   }
-  return text
+  const inputTokens = Math.max(0, Math.floor(data.usage?.prompt_tokens ?? 0))
+  const outputTokens = Math.max(0, Math.floor(data.usage?.completion_tokens ?? 0))
+  const totalTokens = Math.max(
+    inputTokens + outputTokens,
+    Math.floor(data.usage?.total_tokens ?? 0),
+  )
+
+  return {
+    text,
+    usage: { inputTokens, outputTokens, totalTokens },
+  }
 }

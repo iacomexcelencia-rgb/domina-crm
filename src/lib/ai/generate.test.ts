@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { generateReply, parseGeneration } from './generate'
 import { AiError, type AiConfig } from './types'
+import { generateOpenAiTracked } from './providers/openai'
 
 function config(overrides: Partial<AiConfig> = {}): AiConfig {
   return {
@@ -104,6 +105,36 @@ describe('generateReply — OpenAI', () => {
         messages: [{ role: 'user', content: 'Hi' }],
       }),
     ).rejects.toBeInstanceOf(AiError)
+  })
+
+  it('preserves provider token usage for managed credit settlement', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        okResponse({
+          choices: [{ message: { content: 'tracked' } }],
+          usage: {
+            prompt_tokens: 12,
+            completion_tokens: 7,
+            total_tokens: 19,
+          },
+        }),
+      ),
+    )
+
+    const result = await generateOpenAiTracked({
+      apiKey: 'sk-test',
+      model: 'gpt-test',
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'Hi' }],
+      timeoutMs: 1_000,
+      maxOutputTokens: 128,
+    })
+
+    expect(result).toEqual({
+      text: 'tracked',
+      usage: { inputTokens: 12, outputTokens: 7, totalTokens: 19 },
+    })
   })
 })
 
