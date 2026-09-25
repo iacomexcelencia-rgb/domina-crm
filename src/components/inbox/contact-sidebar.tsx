@@ -41,9 +41,11 @@ import {
   extractDealFinancial,
   upsertDealFinancial,
 } from '@/lib/deals/financials';
+import { AiConversationInsight } from './ai-conversation-insight';
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  conversationId?: string | null;
 }
 
 const LEGACY_STAGE_NAMES_PT: Record<string, string> = {
@@ -55,7 +57,10 @@ const LEGACY_STAGE_NAMES_PT: Record<string, string> = {
   Lost: 'Perdido',
 };
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({
+  contact,
+  conversationId = null,
+}: ContactSidebarProps) {
   const { accountId, account, defaultCurrency, canEditSettings } = useAuth();
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<Deal[]>([]);
@@ -462,6 +467,8 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
           {/* Divider */}
           <div className="border-border my-4 border-t" />
+
+          <AiConversationInsight conversationId={conversationId} />
 
           {/* Notes */}
           <div>
