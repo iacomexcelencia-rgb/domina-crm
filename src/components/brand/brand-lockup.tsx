@@ -17,7 +17,10 @@ export function BrandLockup({ compact = false, className }: BrandLockupProps) {
         width={500}
         height={500}
         priority
-        className={cn("h-auto object-contain", compact ? "w-32" : "w-52")}
+        className={cn(
+          "brand-lockup-logo h-auto object-contain",
+          compact ? "w-32" : "w-52",
+        )}
       />
       {!compact ? (
         <p className="-mt-10 max-w-[22rem] text-sm leading-5 text-muted-foreground">
@@ -38,20 +41,12 @@ export function PartnershipStrip({ className }: { className?: string }) {
       )}
     >
       <span className="text-[9px] font-semibold uppercase tracking-[0.16em] text-white/65">
-        Uma parceria
+        Uma solução ExcelêncIA
       </span>
-      <Image
-        src="/brand/fabrica-de-mentores.webp"
-        alt="Fabrica de Mentores"
-        width={232}
-        height={112}
-        className="h-8 w-auto object-contain"
-      />
-      <span className="h-6 w-px bg-white/20" />
       <span className="flex h-8 w-24 items-center overflow-hidden">
         <Image
           src="/brand/excelencia.png"
-          alt="Excelencia"
+          alt="ExcelêncIA"
           width={1562}
           height={1562}
           className="h-auto w-24 shrink-0 object-contain"

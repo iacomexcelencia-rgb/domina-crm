@@ -90,6 +90,7 @@ export async function GET() {
       .from('whatsapp_config')
       .select('phone_number_id, access_token, status, provider, provider_status, provider_mode')
       .eq('account_id', accountId)
+      .eq('is_primary', true)
       .maybeSingle()
 
     if (configError) {
@@ -301,6 +302,7 @@ export async function POST(request: Request) {
       .from('whatsapp_config')
       .select('id, registered_at, phone_number_id')
       .eq('account_id', accountId)
+      .eq('is_primary', true)
       .maybeSingle()
 
     const sameNumber =
@@ -410,6 +412,7 @@ export async function POST(request: Request) {
       const { error: updateError } = await supabase
         .from('whatsapp_config')
         .update(baseRow)
+        .eq('id', existing.id)
         .eq('account_id', accountId)
 
       if (updateError) {
@@ -429,6 +432,8 @@ export async function POST(request: Request) {
         .insert({
           account_id: accountId,
           user_id: user.id,
+          display_name: 'WhatsApp principal',
+          is_primary: true,
           ...baseRow,
         })
 
@@ -503,6 +508,7 @@ export async function DELETE() {
       .from('whatsapp_config')
       .delete()
       .eq('account_id', accountId)
+      .eq('is_primary', true)
 
     if (deleteError) {
       console.error('Error deleting whatsapp_config:', deleteError)

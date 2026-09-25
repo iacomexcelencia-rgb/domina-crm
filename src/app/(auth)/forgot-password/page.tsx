@@ -1,23 +1,24 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useState } from 'react';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { CheckCircle, ArrowLeft } from "lucide-react";
-import { BrandLockup, PartnershipStrip } from "@/components/brand/brand-lockup";
+} from '@/components/ui/card';
+import { CheckCircle, ArrowLeft } from 'lucide-react';
+import { BrandLockup, PartnershipStrip } from '@/components/brand/brand-lockup';
+import { buildAuthCallbackUrl } from '@/lib/auth/redirects';
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
@@ -29,7 +30,10 @@ export default function ForgotPasswordPage() {
     setLoading(true);
 
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+      redirectTo: buildAuthCallbackUrl(
+        window.location.origin,
+        '/reset-password'
+      ),
     });
 
     if (error) {
@@ -45,17 +49,17 @@ export default function ForgotPasswordPage() {
   if (success) {
     return (
       <div className="auth-shell flex min-h-screen items-center justify-center px-4 py-8">
-        <Card className="auth-card w-full max-w-md border-border bg-card">
+        <Card className="auth-card border-border bg-card w-full max-w-md">
           <CardHeader className="items-center text-center">
             <BrandLockup compact className="mb-2" />
-            <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-              <CheckCircle className="h-6 w-6 text-primary" />
+            <div className="bg-primary/10 mb-2 flex h-12 w-12 items-center justify-center rounded-xl">
+              <CheckCircle className="text-primary h-6 w-6" />
             </div>
-            <CardTitle className="text-xl text-foreground">
-              Confira seu email
+            <CardTitle className="text-foreground text-xl">
+              Confira seu e-mail
             </CardTitle>
             <CardDescription className="text-muted-foreground">
-              Enviamos um link de redefinicao de senha para{" "}
+              Enviamos um link de redefinição de senha para{' '}
               <span className="text-foreground">{email}</span>.
             </CardDescription>
           </CardHeader>
@@ -63,7 +67,7 @@ export default function ForgotPasswordPage() {
             <Link href="/login">
               <Button
                 variant="outline"
-                className="w-full border-border text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="border-border text-muted-foreground hover:bg-muted hover:text-foreground w-full"
               >
                 Voltar para entrar
               </Button>
@@ -76,12 +80,14 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="auth-shell flex min-h-screen items-center justify-center px-4 py-8">
-      <Card className="auth-card w-full max-w-md border-border bg-card">
+      <Card className="auth-card border-border bg-card w-full max-w-md">
         <CardHeader className="items-center text-center">
           <BrandLockup className="mb-2" />
-          <CardTitle className="text-xl text-foreground">Redefinir senha</CardTitle>
+          <CardTitle className="text-foreground text-xl">
+            Redefinir senha
+          </CardTitle>
           <CardDescription className="text-muted-foreground">
-            Informe seu email e enviaremos um link de recuperacao.
+            Informe seu e-mail e enviaremos um link de recuperação.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -110,15 +116,15 @@ export default function ForgotPasswordPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="mt-2 h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 mt-2 h-10 w-full disabled:opacity-50"
             >
-              {loading ? "Enviando..." : "Enviar link"}
+              {loading ? 'Enviando...' : 'Enviar link'}
             </Button>
           </form>
 
           <Link
             href="/login"
-            className="mt-6 flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground mt-6 flex items-center justify-center gap-2 text-sm"
           >
             <ArrowLeft className="h-4 w-4" />
             Voltar para entrar

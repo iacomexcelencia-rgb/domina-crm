@@ -64,7 +64,7 @@ export function daysUntil(value: string | null, now = new Date()): number | null
 
 export function getBillingLabel(status: BillingStatus): string {
   const labels: Record<BillingStatus, string> = {
-    trialing: "Trial",
+    trialing: "Acesso temporário",
     active: "Ativo",
     past_due: "Pagamento pendente",
     expired: "Expirado",

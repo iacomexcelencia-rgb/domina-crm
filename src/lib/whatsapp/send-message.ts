@@ -72,6 +72,7 @@ export interface SendMessageParams {
   messageType: string;
   contentText?: string | null;
   mediaUrl?: string | null;
+  mediaMimeType?: string | null;
   filename?: string | null;
   templateName?: string | null;
   templateLanguage?: string | null;
@@ -175,6 +176,7 @@ export async function sendMessageToConversation(
     messageType,
     contentText,
     mediaUrl,
+    mediaMimeType,
     filename,
     templateName,
     templateLanguage,
@@ -191,7 +193,12 @@ export async function sendMessageToConversation(
     );
   }
 
-  validateSendMessageParams({ messageType, contentText, mediaUrl, templateName });
+  validateSendMessageParams({
+    messageType,
+    contentText,
+    mediaUrl,
+    templateName,
+  });
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
 
@@ -226,11 +233,14 @@ export async function sendMessageToConversation(
   }
 
   // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
+  let configQuery = db
     .from('whatsapp_config')
     .select('*')
-    .eq('account_id', accountId)
-    .single();
+    .eq('account_id', accountId);
+  configQuery = conversation.whatsapp_config_id
+    ? configQuery.eq('id', conversation.whatsapp_config_id)
+    : configQuery.eq('is_primary', true);
+  const { data: config, error: configError } = await configQuery.maybeSingle();
 
   if (configError || !config) {
     throw new SendMessageError(
@@ -241,6 +251,22 @@ export async function sendMessageToConversation(
   }
 
   const provider = getActiveProvider(config as Record<string, unknown>);
+
+  if (provider === 'baileys') {
+    return queueMirrorMessage(db, accountId, {
+      conversationId,
+      whatsappConfigId: config.id,
+      contactId: contact.id,
+      recipientPhone: sanitizedPhone,
+      contentText,
+      messageType,
+      mediaUrl,
+      mediaMimeType,
+      filename,
+      replyToMessageId,
+    });
+  }
+
   if (isProviderReadOnly(config as Record<string, unknown>)) {
     throw new SendMessageError(
       'provider_read_only',
@@ -469,6 +495,164 @@ export async function sendMessageToConversation(
     })
     .eq('id', conversationId);
 
+  await pauseActiveFlowRuns(accountId, contact.id);
+
+  return { messageId: messageRecord.id, whatsappMessageId: waMessageId };
+}
+
+async function queueMirrorMessage(
+  db: SupabaseClient,
+  accountId: string,
+  input: {
+    conversationId: string;
+    whatsappConfigId: string;
+    contactId: string;
+    recipientPhone: string;
+    contentText?: string | null;
+    messageType: string;
+    mediaUrl?: string | null;
+    mediaMimeType?: string | null;
+    filename?: string | null;
+    replyToMessageId?: string | null;
+  }
+): Promise<SendMessageResult> {
+  const supportedTypes = new Set(['text', 'image', 'document', 'audio']);
+  if (!supportedTypes.has(input.messageType)) {
+    throw new SendMessageError(
+      'provider_feature_unavailable',
+      'O DOMINA Mirror envia textos, imagens, documentos e áudios. Vídeos e modelos oficiais exigem a API oficial da Meta.',
+      400
+    );
+  }
+
+  const { data: account, error: accountError } = await db
+    .from('accounts')
+    .select('mirror_send_enabled')
+    .eq('id', accountId)
+    .maybeSingle();
+
+  if (accountError || !account) {
+    throw new SendMessageError(
+      'account_not_found',
+      'Não foi possível validar a assinatura desta conta.',
+      403
+    );
+  }
+
+  if (account.mirror_send_enabled !== true) {
+    throw new SendMessageError(
+      'mirror_send_unavailable',
+      'O envio pelo DOMINA Mirror não está liberado para esta conta.',
+      403
+    );
+  }
+
+  const { data: messageRecord, error: messageError } = await db
+    .from('messages')
+    .insert({
+      conversation_id: input.conversationId,
+      sender_type: 'agent',
+      content_type: input.messageType,
+      content_text: input.contentText || null,
+      media_url: input.mediaUrl || null,
+      message_id: null,
+      status: 'sending',
+      reply_to_message_id: input.replyToMessageId || null,
+      provider: 'baileys',
+      provider_direction: 'crm_outbound',
+    })
+    .select('id')
+    .single();
+
+  if (messageError || !messageRecord) {
+    throw new SendMessageError(
+      'db_error',
+      `Não foi possível registrar a mensagem do DOMINA Mirror: ${messageError?.message || 'erro desconhecido'}`,
+      500
+    );
+  }
+
+  const { data: job, error: jobError } = await supabaseAdmin()
+    .from('mirror_outbound_jobs')
+    .insert({
+      account_id: accountId,
+      whatsapp_config_id: input.whatsappConfigId,
+      conversation_id: input.conversationId,
+      message_id: messageRecord.id,
+      contact_id: input.contactId,
+      recipient_phone: input.recipientPhone,
+      content_type: input.messageType,
+      content_text: input.contentText || null,
+      media_url: input.mediaUrl || null,
+      media_mime_type:
+        input.mediaMimeType ||
+        inferMirrorMimeType(input.messageType, input.filename),
+      media_filename: input.filename || null,
+      status: 'queued',
+    })
+    .select('id')
+    .single();
+
+  if (jobError || !job) {
+    await db
+      .from('messages')
+      .update({ status: 'failed' })
+      .eq('id', messageRecord.id);
+    throw new SendMessageError(
+      'mirror_queue_error',
+      'Não foi possível encaminhar a mensagem ao DOMINA Mirror. Tente novamente.',
+      503
+    );
+  }
+
+  await db
+    .from('conversations')
+    .update({
+      last_message_text:
+        input.contentText ||
+        (input.messageType === 'audio'
+          ? '[Audio]'
+          : input.messageType === 'document'
+            ? `[Documento${input.filename ? `: ${input.filename}` : ''}]`
+            : '[Imagem]'),
+      last_message_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', input.conversationId);
+
+  await pauseActiveFlowRuns(accountId, input.contactId);
+
+  return {
+    messageId: messageRecord.id,
+    whatsappMessageId: `mirror-job:${job.id}`,
+  };
+}
+
+function inferMirrorMimeType(messageType: string, filename?: string | null) {
+  if (messageType === 'audio') return 'audio/ogg; codecs=opus';
+  if (messageType === 'image') {
+    const extension = filename?.split('.').pop()?.toLowerCase();
+    if (extension === 'png') return 'image/png';
+    if (extension === 'webp') return 'image/webp';
+    return 'image/jpeg';
+  }
+  const extension = filename?.split('.').pop()?.toLowerCase();
+  const documentMimeTypes: Record<string, string> = {
+    pdf: 'application/pdf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    txt: 'text/plain',
+  };
+  return (
+    (extension && documentMimeTypes[extension]) || 'application/octet-stream'
+  );
+}
+
+async function pauseActiveFlowRuns(accountId: string, contactId: string) {
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.
   try {
@@ -480,7 +664,7 @@ export async function sendMessageToConversation(
         end_reason: 'agent_replied',
       })
       .eq('account_id', accountId)
-      .eq('contact_id', contact.id)
+      .eq('contact_id', contactId)
       .eq('status', 'active');
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
@@ -491,6 +675,4 @@ export async function sendMessageToConversation(
       err instanceof Error ? err.message : err
     );
   }
-
-  return { messageId: messageRecord.id, whatsappMessageId: waMessageId };
 }

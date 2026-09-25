@@ -25,6 +25,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { BRAZIL_STATES, normalizeCity, normalizeStateCode } from '@/lib/contacts/location';
+import { formatBirthday, parseBirthdayInput } from '@/lib/contacts/birthday';
 
 interface ContactFormProps {
   open: boolean;
@@ -55,6 +56,7 @@ export function ContactForm({
   const [company, setCompany] = useState('');
   const [city, setCity] = useState('');
   const [stateCode, setStateCode] = useState('');
+  const [birthday, setBirthday] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Duplicate-phone detection for NEW contacts. `exact` (same digits)
@@ -78,6 +80,7 @@ export function ContactForm({
       setCompany(contact?.company ?? '');
       setCity(contact?.city ?? '');
       setStateCode(contact?.state_code ?? '');
+      setBirthday(formatBirthday(contact ?? {}));
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
       setDupMatch(null);
       fetchTags();
@@ -127,10 +130,17 @@ export function ContactForm({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
 
-    if (!phone.trim()) {
-      toast.error('O telefone é obrigatório');
+    if (!name.trim() && !phone.trim()) {
+      toast.error('Informe pelo menos o nome ou o telefone');
       return;
     }
+
+    const parsedBirthday = parseBirthdayInput(birthday);
+    if (!parsedBirthday.ok) {
+      toast.error(parsedBirthday.message);
+      return;
+    }
+    const birthdayValue = parsedBirthday.value;
 
     // Hard-block an exact duplicate on create (the DB unique index is
     // the real backstop; this avoids a round-trip + a raw error toast).
@@ -161,6 +171,9 @@ export function ContactForm({
             company: company.trim() || null,
             city: normalizeCity(city),
             state_code: normalizeStateCode(stateCode),
+            birthday_day: birthdayValue?.day ?? null,
+            birthday_month: birthdayValue?.month ?? null,
+            birthday_year: birthdayValue?.year ?? null,
             updated_at: new Date().toISOString(),
           })
           .eq('id', contactId);
@@ -177,6 +190,9 @@ export function ContactForm({
             company: company.trim() || null,
             city: normalizeCity(city),
             state_code: normalizeStateCode(stateCode),
+            birthday_day: birthdayValue?.day ?? null,
+            birthday_month: birthdayValue?.month ?? null,
+            birthday_year: birthdayValue?.year ?? null,
           })
           .select('id')
           .single();
@@ -260,7 +276,7 @@ export function ContactForm({
 
           <div className="space-y-2">
             <Label htmlFor="cf-phone" className="text-muted-foreground">
-              Telefone <span className="text-red-400">*</span>
+              Telefone
             </Label>
             <Input
               id="cf-phone"
@@ -270,7 +286,7 @@ export function ContactForm({
                 if (dupMatch) setDupMatch(null);
               }}
               onBlur={checkDuplicate}
-              placeholder="+1 234 567 8900"
+              placeholder="+55 79 99999-9999"
               className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
             />
             {dupMatch ? (
@@ -301,9 +317,26 @@ export function ContactForm({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Inclua o código do país, ex.: +55 para Brasil
+                Opcional. Pode ser adicionado depois.
               </p>
             )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="cf-birthday" className="text-muted-foreground">
+              Aniversário
+            </Label>
+            <Input
+              id="cf-birthday"
+              value={birthday}
+              onChange={(e) => setBirthday(e.target.value)}
+              placeholder="DD/MM ou DD/MM/AAAA"
+              inputMode="numeric"
+              className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
+            />
+            <p className="text-xs text-muted-foreground">
+              O ano é opcional. O lembrete usa o dia e o mês.
+            </p>
           </div>
 
           <div className="space-y-2">

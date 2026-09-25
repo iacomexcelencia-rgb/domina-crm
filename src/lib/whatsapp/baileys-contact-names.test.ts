@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   indexBaileysContactNames,
+  preferredBaileysContactIdentity,
   preferredBaileysContactName,
   resolveBaileysContactName,
 } from './baileys-contact-names'
@@ -15,6 +16,15 @@ describe('Baileys contact names', () => {
         verifiedName: 'Empresa Suzy',
       }),
     ).toBe('Suzy Seroa')
+  })
+
+  it('marks profile names separately from address-book names', () => {
+    expect(
+      preferredBaileysContactIdentity({
+        id: '68285718655075@lid',
+        notify: 'Suzy Perfil',
+      }),
+    ).toEqual({ name: 'Suzy Perfil', source: 'peer_profile' })
   })
 
   it('resolves a peer name from either its LID or phone JID', () => {

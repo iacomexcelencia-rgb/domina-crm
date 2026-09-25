@@ -46,7 +46,7 @@ function computeStageProbability(
 }
 
 export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
-  const { defaultCurrency } = useAuth();
+  const { defaultCurrency, canEditSettings } = useAuth();
   const sortedStages = useMemo(
     () => [...stages].sort((a, b) => a.position - b.position),
     [stages],
@@ -93,31 +93,39 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
 
   return (
     <TooltipProvider>
-      <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/60 p-4 sm:grid-cols-3 xl:grid-cols-6">
+      <div
+        className={`grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/60 p-4 sm:grid-cols-3 ${
+          canEditSettings ? "xl:grid-cols-6" : "xl:grid-cols-3"
+        }`}
+      >
         <Metric
           icon={<BarChart3 className="h-4 w-4 text-muted-foreground" />}
           label="Total de negócios"
           value={String(stats.totalCount)}
           tooltip="Quantidade de negócios neste funil que não estão marcados como perdidos. Negócios ganhos ainda entram na conta."
         />
-        <Metric
-          icon={<DollarSign className="h-4 w-4 text-primary" />}
-          label="Valor do funil"
-          value={formatCurrency(stats.totalValue, defaultCurrency)}
-          tooltip="Soma dos valores de todos os negócios deste funil, excluindo negócios marcados como perdidos."
-        />
-        <Metric
-          icon={<Target className="h-4 w-4 text-blue-400" />}
-          label="Ticket médio"
-          value={formatCurrency(stats.avgValue, defaultCurrency)}
-          tooltip="Valor do funil dividido pelo total de negócios: o valor médio de um negócio não perdido."
-        />
-        <Metric
-          icon={<TrendingUp className="h-4 w-4 text-purple-400" />}
-          label="Valor ponderado"
-          value={formatCurrency(stats.weightedValue, defaultCurrency)}
-          tooltip="Receita esperada: valor de cada negócio aberto multiplicado pela probabilidade da etapa. A primeira etapa vale cerca de 10%, as seguintes avançam até 90% e Ganho vale 100%. Perdidos são excluídos."
-        />
+        {canEditSettings && (
+          <>
+            <Metric
+              icon={<DollarSign className="h-4 w-4 text-primary" />}
+              label="Valor do funil"
+              value={formatCurrency(stats.totalValue, defaultCurrency)}
+              tooltip="Soma dos valores de todos os negócios deste funil, excluindo negócios marcados como perdidos."
+            />
+            <Metric
+              icon={<Target className="h-4 w-4 text-blue-400" />}
+              label="Ticket médio"
+              value={formatCurrency(stats.avgValue, defaultCurrency)}
+              tooltip="Valor do funil dividido pelo total de negócios: o valor médio de um negócio não perdido."
+            />
+            <Metric
+              icon={<TrendingUp className="h-4 w-4 text-purple-400" />}
+              label="Valor ponderado"
+              value={formatCurrency(stats.weightedValue, defaultCurrency)}
+              tooltip="Receita esperada: valor de cada negócio aberto multiplicado pela probabilidade da etapa. A primeira etapa vale cerca de 10%, as seguintes avançam até 90% e Ganho vale 100%. Perdidos são excluídos."
+            />
+          </>
+        )}
         <Metric
           icon={<Trophy className="h-4 w-4 text-primary" />}
           label="Ganhos no mês"

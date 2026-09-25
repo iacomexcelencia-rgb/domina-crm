@@ -24,6 +24,7 @@ export interface NormalizedInboundMessage {
   providerMode?: 'full' | 'mirror';
   direction?: 'customer_inbound' | 'phone_outbound' | 'crm_outbound';
   accountId: string;
+  whatsappConfigId?: string | null;
   configOwnerUserId: string;
   providerMessageId: string;
   from: string;
@@ -34,8 +35,21 @@ export interface NormalizedInboundMessage {
   type: string;
   text?: string | null;
   mediaUrl?: string | null;
+  mediaStoragePath?: string | null;
+  mediaMimeType?: string | null;
+  mediaFilename?: string | null;
+  mediaSizeBytes?: number | null;
   interactiveReplyId?: string | null;
   raw?: unknown;
+}
+
+export interface NormalizedContactNameUpdate {
+  accountId: string;
+  whatsappConfigId?: string | null;
+  phone: string;
+  contactName: string;
+  contactNameSource: 'peer_profile' | 'address_book';
+  providerAccountName?: string | null;
 }
 
 type ContactRow = {
@@ -71,7 +85,8 @@ export async function handleNormalizedInboundMessage(
   const convResult = await findOrCreateConversation(
     message.accountId,
     message.configOwnerUserId,
-    contactRecord.id
+    contactRecord.id,
+    message.whatsappConfigId || null
   );
   if (!convResult) return;
   const conversation = convResult.conversation;
@@ -124,6 +139,10 @@ export async function handleNormalizedInboundMessage(
       content_type: contentType,
       content_text: contentText,
       media_url: message.mediaUrl || null,
+      media_storage_path: message.mediaStoragePath || null,
+      media_mime_type: message.mediaMimeType || null,
+      media_filename: message.mediaFilename || null,
+      media_size_bytes: message.mediaSizeBytes || null,
       message_id: message.providerMessageId,
       status: 'delivered',
       created_at: createdAt,
@@ -157,6 +176,7 @@ export async function handleNormalizedInboundMessage(
       conversationId: conversation.id,
       messageText: contentText,
       ownerUserId: message.configOwnerUserId,
+      whatsappConfigId: message.whatsappConfigId || null,
     });
   }
 
@@ -251,6 +271,48 @@ export async function handleNormalizedInboundMessage(
   );
 }
 
+export async function handleNormalizedContactNameUpdate(
+  update: NormalizedContactNameUpdate
+): Promise<'updated' | 'unchanged' | 'missing' | 'invalid'> {
+  const phone = normalizePhone(update.phone);
+  const contactName = update.contactName?.trim();
+  if (!phone || !contactName) return 'invalid';
+
+  const existingContact = await findExistingContact(
+    supabaseAdmin(),
+    update.accountId,
+    phone
+  );
+  if (!existingContact) return 'missing';
+
+  if (
+    !shouldUpdateAutomaticContactName({
+      currentName: existingContact.name,
+      suggestedName: contactName,
+      phone,
+      contactNameSource: update.contactNameSource,
+      providerAccountName: update.providerAccountName,
+    })
+  ) {
+    return 'unchanged';
+  }
+
+  const { error } = await supabaseAdmin()
+    .from('contacts')
+    .update({ name: contactName, updated_at: new Date().toISOString() })
+    .eq('id', existingContact.id);
+
+  if (error) {
+    console.error(
+      '[whatsapp/inbound] error updating mirrored contact name:',
+      error
+    );
+    throw error;
+  }
+
+  return 'updated';
+}
+
 async function persistPhoneOutboundMessage(args: {
   message: NormalizedInboundMessage;
   contactId: string;
@@ -268,6 +330,20 @@ async function persistPhoneOutboundMessage(args: {
     createdAt,
   } = args;
 
+  const { data: existing } = await supabaseAdmin()
+    .from('messages')
+    .select('id')
+    .eq('message_id', message.providerMessageId)
+    .maybeSingle();
+
+  if (existing) {
+    await supabaseAdmin()
+      .from('messages')
+      .update({ status: 'delivered' })
+      .eq('id', existing.id);
+    return;
+  }
+
   const { error: msgError } = await supabaseAdmin()
     .from('messages')
     .insert({
@@ -276,6 +352,10 @@ async function persistPhoneOutboundMessage(args: {
       content_type: contentType,
       content_text: contentText,
       media_url: message.mediaUrl || null,
+      media_storage_path: message.mediaStoragePath || null,
+      media_mime_type: message.mediaMimeType || null,
+      media_filename: message.mediaFilename || null,
+      media_size_bytes: message.mediaSizeBytes || null,
       message_id: message.providerMessageId,
       status: 'delivered',
       created_at: createdAt,
@@ -470,15 +550,20 @@ export function shouldUpdateAutomaticContactName(args: {
 export async function findOrCreateConversation(
   accountId: string,
   configOwnerUserId: string,
-  contactId: string
+  contactId: string,
+  whatsappConfigId: string | null = null
 ) {
-  const findExisting = async () =>
-    supabaseAdmin()
+  const findExisting = async () => {
+    let query = supabaseAdmin()
       .from('conversations')
       .select('*')
       .eq('account_id', accountId)
-      .eq('contact_id', contactId)
-      .maybeSingle();
+      .eq('contact_id', contactId);
+    query = whatsappConfigId
+      ? query.eq('whatsapp_config_id', whatsappConfigId)
+      : query.is('whatsapp_config_id', null);
+    return query.maybeSingle();
+  };
 
   const { data: existing, error: findError } = await findExisting();
   if (findError) {
@@ -495,6 +580,7 @@ export async function findOrCreateConversation(
       account_id: accountId,
       user_id: configOwnerUserId,
       contact_id: contactId,
+      whatsapp_config_id: whatsappConfigId,
     })
     .select()
     .single();

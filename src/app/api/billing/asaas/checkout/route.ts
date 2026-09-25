@@ -11,6 +11,7 @@ import {
   getAsaasProduct,
   isAsaasBillingType,
   listAsaasSubscriptionPayments,
+  removeAsaasSubscription,
   todayIsoDate,
   type AsaasCreditCard,
   type AsaasCreditCardHolderInfo,
@@ -35,8 +36,7 @@ type CheckoutBody = {
 };
 
 // Expected additive DB contract: billing_orders stores these provider/order
-// fields and accounts.mirror_send_beta_enabled marks accounts admitted to the
-// Complete beta.
+// fields. The public catalog has one DOMINA subscription plus Radar packages.
 type BillingOrder = {
   id: string;
   account_id: string;
@@ -185,26 +185,6 @@ export async function POST(request: Request) {
 
     const admin = supabaseAdmin();
 
-    if (product.code === "complete") {
-      const { data: account } = await admin
-        .from("accounts")
-        .select("mirror_send_beta_enabled")
-        .eq("id", context.accountId)
-        .maybeSingle();
-      const authorized = account?.mirror_send_beta_enabled === true;
-      return NextResponse.json(
-        {
-          error: authorized
-            ? "complete_beta_manual_activation"
-            : "complete_beta_unavailable",
-          message: authorized
-            ? "Sua conta participa do beta. A ativação é manual e não gera cobrança pública."
-            : "O plano DOMINA Completo está em beta e ainda não possui checkout público.",
-        },
-        { status: authorized ? 409 : 403 },
-      );
-    }
-
     const { data: previousOrder, error: previousError } = await admin
       .from("billing_orders")
       .select(
@@ -271,13 +251,34 @@ export async function POST(request: Request) {
           amountCents: product.amountCents,
           nextDueDate: todayIsoDate(),
           externalReference,
-          description: "DOMINA Essencial - assinatura mensal",
+          description: "DOMINA CRM - assinatura mensal",
           paymentMethodData: validatedPaymentMethodData,
         });
         subscriptionId = subscription.id;
-        const payments = await listAsaasSubscriptionPayments(subscription.id);
-        paymentId = payments.data[0]?.id ?? null;
-        invoiceUrl = payments.data[0]?.invoiceUrl ?? null;
+        try {
+          const payments = await listAsaasSubscriptionPayments(subscription.id);
+          const firstPayment = payments.data[0];
+          if (!firstPayment) {
+            throw new Error(
+              "A primeira cobrança da assinatura não foi criada pelo Asaas.",
+            );
+          }
+          paymentId = firstPayment.id;
+          invoiceUrl = firstPayment.invoiceUrl ?? null;
+
+        } catch (subscriptionSetupError) {
+          try {
+            // Removing the subscription also removes its pending payments,
+            // preventing a promotional recurrence from being left active.
+            await removeAsaasSubscription(subscription.id);
+          } catch (rollbackError) {
+            console.error(
+              "[asaas-checkout] subscription rollback failed:",
+              rollbackError,
+            );
+          }
+          throw subscriptionSetupError;
+        }
       } else {
         const payment = await createAsaasPayment({
           customerId: asaasCustomer.id,

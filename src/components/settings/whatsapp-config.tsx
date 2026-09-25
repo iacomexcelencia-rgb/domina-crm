@@ -1,7 +1,13 @@
-'use client'
+'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { toast } from 'sonner'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { toast } from 'sonner';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,19 +20,19 @@ import {
   ShieldCheck,
   Smartphone,
   XCircle,
-} from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/components/ui/card'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+} from '@/components/ui/card';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   Dialog,
   DialogContent,
@@ -34,13 +40,14 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/components/ui/dialog'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { SettingsPanelHead } from './settings-panel-head'
+} from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { SettingsPanelHead } from './settings-panel-head';
+import { MirrorChannelsManager } from './mirror-channels-manager';
 
-type Provider = 'meta' | 'evolution' | 'zapi' | 'baileys'
-type QrProvider = Exclude<Provider, 'meta'>
-type ExternalQrProvider = Exclude<QrProvider, 'baileys'>
+type Provider = 'meta' | 'evolution' | 'zapi' | 'baileys';
+type QrProvider = Exclude<Provider, 'meta'>;
+type ExternalQrProvider = Exclude<QrProvider, 'baileys'>;
 
 type ProviderStatus =
   | 'not_configured'
@@ -48,53 +55,53 @@ type ProviderStatus =
   | 'connecting'
   | 'qr_pending'
   | 'connected'
-  | 'error'
+  | 'error';
 
 interface ProviderConfigResponse {
-  configured: boolean
-  provider: Provider
-  provider_mode?: 'full' | 'mirror'
-  provider_status: ProviderStatus | 'connected' | 'disconnected'
-  status?: 'connected' | 'disconnected'
-  phone_number_id?: string | null
-  waba_id?: string | null
-  registered_at?: string | null
-  last_registration_error?: string | null
-  provider_base_url?: string | null
-  provider_instance_id?: string | null
-  provider_instance_name?: string | null
-  provider_phone?: string | null
-  provider_webhook_url?: string | null
-  provider_qr_code?: string | null
-  provider_qr_updated_at?: string | null
-  provider_qr_expires_at?: string | null
-  provider_desired_state?: 'connected' | 'disconnected'
-  provider_session_generation?: number
-  provider_connection_started_at?: string | null
-  provider_worker_heartbeat_at?: string | null
-  provider_last_error?: string | null
-  has_provider_api_key?: boolean
-  has_provider_instance_token?: boolean
-  has_provider_client_token?: boolean
+  configured: boolean;
+  provider: Provider;
+  provider_mode?: 'full' | 'mirror';
+  provider_status: ProviderStatus | 'connected' | 'disconnected';
+  status?: 'connected' | 'disconnected';
+  phone_number_id?: string | null;
+  waba_id?: string | null;
+  registered_at?: string | null;
+  last_registration_error?: string | null;
+  provider_base_url?: string | null;
+  provider_instance_id?: string | null;
+  provider_instance_name?: string | null;
+  provider_phone?: string | null;
+  provider_webhook_url?: string | null;
+  provider_qr_code?: string | null;
+  provider_qr_updated_at?: string | null;
+  provider_qr_expires_at?: string | null;
+  provider_desired_state?: 'connected' | 'disconnected';
+  provider_session_generation?: number;
+  provider_connection_started_at?: string | null;
+  provider_worker_heartbeat_at?: string | null;
+  provider_last_error?: string | null;
+  has_provider_api_key?: boolean;
+  has_provider_instance_token?: boolean;
+  has_provider_client_token?: boolean;
 }
 
 interface MirrorStatusResponse {
-  configured: boolean
-  provider: 'baileys'
-  provider_mode: 'mirror'
-  provider_status: ProviderStatus
-  qr_code: string | null
-  qr_updated_at: string | null
-  qr_expires_at: string | null
-  phone: string | null
-  last_error: string | null
-  worker_online: boolean
-  worker_heartbeat_at: string | null
-  connection_started_at: string | null
-  session_generation: number
+  configured: boolean;
+  provider: 'baileys';
+  provider_mode: 'mirror';
+  provider_status: ProviderStatus;
+  qr_code: string | null;
+  qr_updated_at: string | null;
+  qr_expires_at: string | null;
+  phone: string | null;
+  last_error: string | null;
+  worker_online: boolean;
+  worker_heartbeat_at: string | null;
+  connection_started_at: string | null;
+  session_generation: number;
 }
 
-const MASKED_TOKEN = '••••••••••••••••'
+const MASKED_TOKEN = '••••••••••••••••';
 
 const providerCopy: Record<
   Provider,
@@ -102,51 +109,58 @@ const providerCopy: Record<
 > = {
   meta: {
     label: 'API oficial Meta',
-    description: 'Caminho recomendado para operação formal, templates e campanhas.',
+    description:
+      'Caminho recomendado para operação formal, templates e campanhas.',
     badge: 'Principal',
   },
   evolution: {
     label: 'Evolution API',
-    description: 'Conexão rápida por QR Code para atendimento 1:1 e automações leves.',
+    description:
+      'Conexão rápida por QR Code para atendimento 1:1 e automações leves.',
     badge: 'QR Code',
   },
   zapi: {
     label: 'Z-API',
-    description: 'Conexão rápida por QR Code usando uma instância externa da Z-API.',
+    description:
+      'Conexão rápida por QR Code usando uma instância externa da Z-API.',
     badge: 'QR Code',
   },
   baileys: {
     label: 'DOMINA Mirror',
-    description: 'Espelhamento sem API externa: leia o QR Code e acompanhe o WhatsApp em tempo real.',
-    badge: 'Somente leitura',
+    description:
+      'Conexão por QR Code para enviar e receber mensagens de texto pelo CRM.',
+    badge: 'QR Code',
   },
-}
+};
 
 function statusLabel(status: ProviderConfigResponse['provider_status']) {
-  if (status === 'connected') return 'Conectado'
-  if (status === 'qr_pending') return 'Aguardando leitura'
-  if (status === 'connecting') return 'Conectando'
-  if (status === 'error') return 'Erro'
-  if (status === 'not_configured') return 'Não configurado'
-  return 'Desconectado'
+  if (status === 'connected') return 'Conectado';
+  if (status === 'qr_pending') return 'Aguardando leitura';
+  if (status === 'connecting') return 'Conectando';
+  if (status === 'error') return 'Erro';
+  if (status === 'not_configured') return 'Não configurado';
+  return 'Desconectado';
 }
 
 function statusTone(status: ProviderConfigResponse['provider_status']) {
-  if (status === 'connected') return 'border-emerald-300 bg-emerald-50 text-emerald-700'
+  if (status === 'connected')
+    return 'border-emerald-300 bg-emerald-50 text-emerald-700';
   if (status === 'qr_pending' || status === 'connecting') {
-    return 'border-amber-300 bg-amber-50 text-amber-700'
+    return 'border-amber-300 bg-amber-50 text-amber-700';
   }
-  if (status === 'error') return 'border-red-300 bg-red-50 text-red-700'
-  return 'border-border bg-muted text-muted-foreground'
+  if (status === 'error') return 'border-red-300 bg-red-50 text-red-700';
+  return 'border-border bg-muted text-muted-foreground';
 }
 
 export function WhatsAppConfig() {
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<Provider>('meta')
-  const [config, setConfig] = useState<ProviderConfigResponse | null>(null)
-  const [mirrorDialogOpen, setMirrorDialogOpen] = useState(false)
-  const [mirrorStatus, setMirrorStatus] = useState<MirrorStatusResponse | null>(null)
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<Provider>('meta');
+  const [config, setConfig] = useState<ProviderConfigResponse | null>(null);
+  const [mirrorDialogOpen, setMirrorDialogOpen] = useState(false);
+  const [mirrorStatus, setMirrorStatus] = useState<MirrorStatusResponse | null>(
+    null
+  );
 
   const [metaForm, setMetaForm] = useState({
     phoneNumberId: '',
@@ -155,7 +169,7 @@ export function WhatsAppConfig() {
     verifyToken: '',
     pin: '',
     tokenEdited: false,
-  })
+  });
 
   const [evolutionForm, setEvolutionForm] = useState({
     baseUrl: 'https://api.evoai.app',
@@ -163,7 +177,7 @@ export function WhatsAppConfig() {
     apiKey: '',
     instanceToken: '',
     phone: '',
-  })
+  });
 
   const [zapiForm, setZapiForm] = useState({
     baseUrl: 'https://api.z-api.io',
@@ -171,22 +185,22 @@ export function WhatsAppConfig() {
     instanceToken: '',
     clientToken: '',
     phone: '',
-  })
+  });
 
   const webhookUrl = useMemo(() => {
-    if (typeof window === 'undefined') return ''
-    return `${window.location.origin}/api/whatsapp/webhook`
-  }, [])
+    if (typeof window === 'undefined') return '';
+    return `${window.location.origin}/api/whatsapp/webhook`;
+  }, []);
 
   const loadConfig = useCallback(async (showInitialLoader = false) => {
-    if (showInitialLoader) setLoading(true)
+    if (showInitialLoader) setLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/providers', { method: 'GET' })
-      const data = (await res.json()) as ProviderConfigResponse
-      if (!res.ok) throw new Error((data as { error?: string }).error)
+      const res = await fetch('/api/whatsapp/providers', { method: 'GET' });
+      const data = (await res.json()) as ProviderConfigResponse;
+      if (!res.ok) throw new Error((data as { error?: string }).error);
 
-      setConfig(data)
-      setActiveTab(data.provider || 'meta')
+      setConfig(data);
+      setActiveTab(data.provider || 'meta');
       setMetaForm((prev) => ({
         ...prev,
         phoneNumberId: data.phone_number_id || '',
@@ -195,7 +209,7 @@ export function WhatsAppConfig() {
         verifyToken: '',
         pin: '',
         tokenEdited: false,
-      }))
+      }));
 
       if (data.provider === 'evolution') {
         setEvolutionForm((prev) => ({
@@ -205,7 +219,7 @@ export function WhatsAppConfig() {
           apiKey: data.has_provider_api_key ? MASKED_TOKEN : '',
           instanceToken: data.has_provider_instance_token ? MASKED_TOKEN : '',
           phone: data.provider_phone || '',
-        }))
+        }));
       }
 
       if (data.provider === 'zapi') {
@@ -216,22 +230,22 @@ export function WhatsAppConfig() {
           instanceToken: data.has_provider_instance_token ? MASKED_TOKEN : '',
           clientToken: data.has_provider_client_token ? MASKED_TOKEN : '',
           phone: data.provider_phone || '',
-        }))
+        }));
       }
     } catch (error) {
-      console.error('[whatsapp-config] load failed:', error)
-      toast.error('Não foi possível carregar a configuração do WhatsApp.')
+      console.error('[whatsapp-config] load failed:', error);
+      toast.error('Não foi possível carregar a configuração do WhatsApp.');
     } finally {
-      if (showInitialLoader) setLoading(false)
+      if (showInitialLoader) setLoading(false);
     }
-  }, [])
+  }, []);
 
   useEffect(() => {
-    loadConfig(true)
-  }, [loadConfig])
+    loadConfig(true);
+  }, [loadConfig]);
 
   const applyMirrorStatus = useCallback((data: MirrorStatusResponse) => {
-    setMirrorStatus(data)
+    setMirrorStatus(data);
     setConfig((previous) => ({
       ...(previous || {
         configured: data.configured,
@@ -249,69 +263,82 @@ export function WhatsAppConfig() {
       provider_worker_heartbeat_at: data.worker_heartbeat_at,
       provider_connection_started_at: data.connection_started_at,
       provider_session_generation: data.session_generation,
-    }))
-  }, [])
+    }));
+  }, []);
 
   const fetchMirrorStatus = useCallback(async () => {
     const response = await fetch('/api/whatsapp/mirror/status', {
       method: 'GET',
       cache: 'no-store',
-    })
-    const data = (await response.json()) as MirrorStatusResponse & { error?: string }
-    if (!response.ok) throw new Error(data.error || 'Falha ao consultar o espelhamento.')
-    applyMirrorStatus(data)
-    return data
-  }, [applyMirrorStatus])
+    });
+    const data = (await response.json()) as MirrorStatusResponse & {
+      error?: string;
+    };
+    if (!response.ok)
+      throw new Error(data.error || 'Falha ao consultar o espelhamento.');
+    applyMirrorStatus(data);
+    return data;
+  }, [applyMirrorStatus]);
 
   useEffect(() => {
-    if (!mirrorDialogOpen) return
+    if (!mirrorDialogOpen) return;
 
-    let cancelled = false
-    let timer: ReturnType<typeof setTimeout> | null = null
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
       try {
-        const data = await fetchMirrorStatus()
-        if (cancelled) return
-        if (data.provider_status === 'connected' || data.provider_status === 'error') return
+        const data = await fetchMirrorStatus();
+        if (cancelled) return;
+        if (
+          data.provider_status === 'connected' ||
+          data.provider_status === 'error'
+        )
+          return;
       } catch (error) {
         if (!cancelled) {
-          toast.error(error instanceof Error ? error.message : 'Falha ao consultar o QR Code.')
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'Falha ao consultar o QR Code.'
+          );
         }
-        return
+        return;
       }
-      timer = setTimeout(poll, 2000)
-    }
+      timer = setTimeout(poll, 2000);
+    };
 
-    void poll()
+    void poll();
     return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-    }
-  }, [fetchMirrorStatus, mirrorDialogOpen])
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [fetchMirrorStatus, mirrorDialogOpen]);
 
   async function saveMeta() {
     if (!metaForm.phoneNumberId.trim()) {
-      toast.error('Informe o ID do número de telefone.')
-      return false
+      toast.error('Informe o ID do número de telefone.');
+      return false;
     }
     if (
       (!config || config.provider !== 'meta') &&
       (!metaForm.accessToken.trim() || !metaForm.tokenEdited)
     ) {
-      toast.error('Informe o token permanente da Meta.')
-      return false
+      toast.error('Informe o token permanente da Meta.');
+      return false;
     }
     if (
       config?.provider === 'meta' &&
       !metaForm.tokenEdited &&
       metaForm.accessToken === MASKED_TOKEN
     ) {
-      toast.error('Informe novamente o token permanente para salvar alterações.')
-      return false
+      toast.error(
+        'Informe novamente o token permanente para salvar alterações.'
+      );
+      return false;
     }
 
-    setBusy('meta-save')
+    setBusy('meta-save');
     try {
       const res = await fetch('/api/whatsapp/config', {
         method: 'POST',
@@ -323,56 +350,63 @@ export function WhatsAppConfig() {
           verify_token: metaForm.verifyToken.trim() || null,
           pin: metaForm.pin.trim() || null,
         }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Falha ao salvar Meta.')
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha ao salvar Meta.');
 
       if (data.registration_error) {
-        toast.error(`Credenciais salvas, mas o registro falhou: ${data.registration_error}`)
+        toast.error(
+          `Credenciais salvas, mas o registro falhou: ${data.registration_error}`
+        );
       } else {
-        toast.success('API oficial da Meta salva com sucesso.')
+        toast.success('API oficial da Meta salva com sucesso.');
       }
-      await loadConfig()
-      return true
+      await loadConfig();
+      return true;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao salvar Meta.')
-      return false
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao salvar Meta.'
+      );
+      return false;
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function testMeta() {
-    setBusy('meta-test')
+    setBusy('meta-test');
     try {
-      const res = await fetch('/api/whatsapp/config')
-      const data = await res.json()
+      const res = await fetch('/api/whatsapp/config');
+      const data = await res.json();
       if (data.connected) {
-        toast.success('Conexão com a Meta validada.')
+        toast.success('Conexão com a Meta validada.');
       } else {
-        toast.error(data.message || 'A Meta não aceitou estas credenciais.')
+        toast.error(data.message || 'A Meta não aceitou estas credenciais.');
       }
-      await loadConfig()
+      await loadConfig();
     } catch {
-      toast.error('Não foi possível testar a conexão com a Meta.')
+      toast.error('Não foi possível testar a conexão com a Meta.');
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function resetMeta() {
-    if (!confirm('Apagar a configuração atual do WhatsApp desta conta?')) return
-    setBusy('meta-reset')
+    if (!confirm('Apagar a configuração atual do WhatsApp desta conta?'))
+      return;
+    setBusy('meta-reset');
     try {
-      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Falha ao redefinir.')
-      toast.success('Configuração removida.')
-      await loadConfig()
+      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha ao redefinir.');
+      toast.success('Configuração removida.');
+      await loadConfig();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Não foi possível redefinir.')
+      toast.error(
+        error instanceof Error ? error.message : 'Não foi possível redefinir.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
@@ -381,125 +415,152 @@ export function WhatsAppConfig() {
       provider === 'baileys'
         ? { provider }
         : provider === 'evolution'
-        ? {
-            provider,
-            provider_base_url: evolutionForm.baseUrl,
-            provider_instance_name: evolutionForm.instanceName,
-            provider_api_key:
-              evolutionForm.apiKey === MASKED_TOKEN ? '' : evolutionForm.apiKey,
-            provider_instance_token:
-              evolutionForm.instanceToken === MASKED_TOKEN
-                ? ''
-                : evolutionForm.instanceToken,
-            provider_phone: evolutionForm.phone,
-          }
-        : {
-            provider,
-            provider_base_url: zapiForm.baseUrl,
-            provider_instance_id: zapiForm.instanceId,
-            provider_instance_token:
-              zapiForm.instanceToken === MASKED_TOKEN ? '' : zapiForm.instanceToken,
-            provider_client_token:
-              zapiForm.clientToken === MASKED_TOKEN ? '' : zapiForm.clientToken,
-            provider_phone: zapiForm.phone,
-          }
+          ? {
+              provider,
+              provider_base_url: evolutionForm.baseUrl,
+              provider_instance_name: evolutionForm.instanceName,
+              provider_api_key:
+                evolutionForm.apiKey === MASKED_TOKEN
+                  ? ''
+                  : evolutionForm.apiKey,
+              provider_instance_token:
+                evolutionForm.instanceToken === MASKED_TOKEN
+                  ? ''
+                  : evolutionForm.instanceToken,
+              provider_phone: evolutionForm.phone,
+            }
+          : {
+              provider,
+              provider_base_url: zapiForm.baseUrl,
+              provider_instance_id: zapiForm.instanceId,
+              provider_instance_token:
+                zapiForm.instanceToken === MASKED_TOKEN
+                  ? ''
+                  : zapiForm.instanceToken,
+              provider_client_token:
+                zapiForm.clientToken === MASKED_TOKEN
+                  ? ''
+                  : zapiForm.clientToken,
+              provider_phone: zapiForm.phone,
+            };
 
     const res = await fetch('/api/whatsapp/providers', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || 'Falha ao salvar provedor.')
-    setConfig(data)
-    return data as ProviderConfigResponse
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Falha ao salvar provedor.');
+    setConfig(data);
+    return data as ProviderConfigResponse;
   }
 
   async function handleSaveQr(provider: QrProvider) {
-    setBusy(`${provider}-save`)
+    setBusy(`${provider}-save`);
     try {
-      await saveQrProvider(provider)
-      toast.success(`${providerCopy[provider].label} salvo com sucesso.`)
-      await loadConfig()
+      await saveQrProvider(provider);
+      toast.success(`${providerCopy[provider].label} salvo com sucesso.`);
+      await loadConfig();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao salvar provedor.')
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao salvar provedor.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function connectQr(provider: QrProvider) {
-    setBusy(`${provider}-connect`)
+    setBusy(`${provider}-connect`);
     try {
-      await saveQrProvider(provider)
-      const res = await fetch('/api/whatsapp/providers/connect', { method: 'POST' })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Falha ao gerar QR Code.')
+      await saveQrProvider(provider);
+      const res = await fetch('/api/whatsapp/providers/connect', {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha ao gerar QR Code.');
       toast.success(
         data.qr_code
           ? 'QR Code gerado. Leia com o WhatsApp para conectar.'
-          : 'Conexão iniciada. Consulte o status em alguns segundos.',
-      )
-      await loadConfig()
+          : 'Conexão iniciada. Consulte o status em alguns segundos.'
+      );
+      await loadConfig();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao conectar.')
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao conectar.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function refreshStatus() {
-    setBusy('status')
+    setBusy('status');
     try {
-      const res = await fetch('/api/whatsapp/providers/status')
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Falha ao consultar status.')
-      toast.success(`Status: ${statusLabel(data.provider_status)}`)
-      await loadConfig()
+      const res = await fetch('/api/whatsapp/providers/status');
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha ao consultar status.');
+      toast.success(`Status: ${statusLabel(data.provider_status)}`);
+      await loadConfig();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao consultar status.')
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao consultar status.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function disconnectQr() {
-    setBusy('disconnect')
+    setBusy('disconnect');
     try {
       const res = await fetch('/api/whatsapp/providers/disconnect', {
         method: 'POST',
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Falha ao desconectar.')
-      toast.success('Instância desconectada.')
-      await loadConfig()
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Falha ao desconectar.');
+      toast.success('Instância desconectada.');
+      await loadConfig();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao desconectar.')
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao desconectar.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function connectMirror(replace = false) {
-    setBusy('baileys-connect')
-    setMirrorDialogOpen(true)
+    setBusy('baileys-connect');
+    setMirrorDialogOpen(true);
     setMirrorStatus((previous) =>
       previous
-        ? { ...previous, provider_status: 'connecting', qr_code: null, last_error: null }
-        : null,
-    )
+        ? {
+            ...previous,
+            provider_status: 'connecting',
+            qr_code: null,
+            last_error: null,
+          }
+        : null
+    );
 
     try {
       const response = await fetch('/api/whatsapp/mirror/connect', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ replace }),
-      })
-      const data = (await response.json()) as MirrorStatusResponse & { error?: string }
-      if (!response.ok) throw new Error(data.error || 'Falha ao iniciar o espelhamento.')
-      applyMirrorStatus(data)
+      });
+      const data = (await response.json()) as MirrorStatusResponse & {
+        error?: string;
+      };
+      if (!response.ok)
+        throw new Error(data.error || 'Falha ao iniciar o espelhamento.');
+      applyMirrorStatus(data);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Falha ao iniciar o espelhamento.'
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Falha ao iniciar o espelhamento.';
       setMirrorStatus((previous) =>
         previous
           ? { ...previous, provider_status: 'error', last_error: message }
@@ -517,38 +578,46 @@ export function WhatsAppConfig() {
               worker_heartbeat_at: null,
               connection_started_at: null,
               session_generation: 0,
-            },
-      )
+            }
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function disconnectMirror() {
-    if (!confirm('Desconectar este WhatsApp do DOMINA Mirror?')) return
-    setBusy('baileys-disconnect')
+    if (!confirm('Desconectar este WhatsApp do DOMINA Mirror?')) return;
+    setBusy('baileys-disconnect');
     try {
-      const response = await fetch('/api/whatsapp/mirror/disconnect', { method: 'POST' })
-      const data = (await response.json()) as MirrorStatusResponse & { error?: string }
-      if (!response.ok) throw new Error(data.error || 'Falha ao desconectar o espelhamento.')
-      applyMirrorStatus(data)
-      setMirrorDialogOpen(false)
-      toast.success('WhatsApp desconectado do DOMINA Mirror.')
+      const response = await fetch('/api/whatsapp/mirror/disconnect', {
+        method: 'POST',
+      });
+      const data = (await response.json()) as MirrorStatusResponse & {
+        error?: string;
+      };
+      if (!response.ok)
+        throw new Error(data.error || 'Falha ao desconectar o espelhamento.');
+      applyMirrorStatus(data);
+      setMirrorDialogOpen(false);
+      toast.success('WhatsApp desconectado do DOMINA Mirror.');
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Falha ao desconectar.')
+      toast.error(
+        error instanceof Error ? error.message : 'Falha ao desconectar.'
+      );
     } finally {
-      setBusy(null)
+      setBusy(null);
     }
   }
 
   async function replaceMirror() {
-    if (!confirm('Trocar o WhatsApp conectado? A sessão atual será encerrada.')) return
-    await connectMirror(true)
+    if (!confirm('Trocar o WhatsApp conectado? A sessão atual será encerrada.'))
+      return;
+    await connectMirror(true);
   }
 
   function copy(text: string, label: string) {
-    navigator.clipboard.writeText(text)
-    toast.success(`${label} copiado.`)
+    navigator.clipboard.writeText(text);
+    toast.success(`${label} copiado.`);
   }
 
   if (loading) {
@@ -559,20 +628,20 @@ export function WhatsAppConfig() {
           description="Escolha entre API oficial da Meta, Evolution API, Z-API ou DOMINA Mirror."
         />
         <div className="flex items-center justify-center py-12">
-          <Loader2 className="size-6 animate-spin text-primary" />
+          <Loader2 className="text-primary size-6 animate-spin" />
         </div>
       </section>
-    )
+    );
   }
 
-  const currentStatus = config?.provider_status || 'not_configured'
-  const activeProvider = config?.provider || 'meta'
+  const currentStatus = config?.provider_status || 'not_configured';
+  const activeProvider = config?.provider || 'meta';
 
   return (
-    <section className="animate-in fade-in-50 duration-200 space-y-6">
+    <section className="animate-in fade-in-50 space-y-6 duration-200">
       <SettingsPanelHead
         title="Conexão do WhatsApp"
-        description="A mesma caixa de entrada pode usar a API oficial da Meta, uma conexão por QR Code ou o espelhamento somente leitura."
+        description="A mesma caixa de entrada pode usar a API oficial da Meta ou uma conexão por QR Code."
       />
 
       <Alert className="border-amber-300 bg-amber-50 text-amber-950">
@@ -580,42 +649,55 @@ export function WhatsAppConfig() {
         <AlertTitle>Use a conexão certa para cada operação</AlertTitle>
         <AlertDescription>
           Evolution e Z-API são alternativas não oficiais, indicadas para
-          atendimento 1:1, IA, follow-up e automações leves. DOMINA Mirror usa
-          espelhamento por WhatsApp Web e não envia mensagens pelo CRM. Campanhas
-          em massa e modelos oficiais ficam disponíveis apenas pela API oficial da Meta.
+          atendimento 1:1. DOMINA Mirror usa o WhatsApp Web para enviar e
+          receber mensagens de texto pelo CRM. Campanhas, mídias e modelos
+          oficiais ficam disponíveis apenas pela API oficial da Meta.
         </AlertDescription>
       </Alert>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        {(['meta', 'evolution', 'zapi', 'baileys'] as Provider[]).map((provider) => (
-          <Card
-            key={provider}
-            className={activeProvider === provider ? 'border-primary/60' : ''}
-          >
-            <CardHeader className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <CardTitle className="text-base">{providerCopy[provider].label}</CardTitle>
-                <Badge variant="outline">{providerCopy[provider].badge}</Badge>
-              </div>
-              <CardDescription>{providerCopy[provider].description}</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Badge
-                variant="outline"
-                className={
-                  activeProvider === provider
-                    ? statusTone(currentStatus)
-                    : 'border-border bg-muted text-muted-foreground'
-                }
-              >
-                {activeProvider === provider ? statusLabel(currentStatus) : 'Inativo'}
-              </Badge>
-            </CardContent>
-          </Card>
-        ))}
+        {(['meta', 'evolution', 'zapi', 'baileys'] as Provider[]).map(
+          (provider) => (
+            <Card
+              key={provider}
+              className={activeProvider === provider ? 'border-primary/60' : ''}
+            >
+              <CardHeader className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-base">
+                    {providerCopy[provider].label}
+                  </CardTitle>
+                  <Badge variant="outline">
+                    {providerCopy[provider].badge}
+                  </Badge>
+                </div>
+                <CardDescription>
+                  {providerCopy[provider].description}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Badge
+                  variant="outline"
+                  className={
+                    activeProvider === provider
+                      ? statusTone(currentStatus)
+                      : 'border-border bg-muted text-muted-foreground'
+                  }
+                >
+                  {activeProvider === provider
+                    ? statusLabel(currentStatus)
+                    : 'Inativo'}
+                </Badge>
+              </CardContent>
+            </Card>
+          )
+        )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as Provider)}>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as Provider)}
+      >
         <TabsList className="grid w-full grid-cols-4">
           <TabsTrigger value="meta">
             <ShieldCheck className="size-4" />
@@ -663,7 +745,10 @@ export function WhatsAppConfig() {
                   <Input
                     value={metaForm.wabaId}
                     onChange={(event) =>
-                      setMetaForm((prev) => ({ ...prev, wabaId: event.target.value }))
+                      setMetaForm((prev) => ({
+                        ...prev,
+                        wabaId: event.target.value,
+                      }))
                     }
                     placeholder="ex.: 100234567890456"
                   />
@@ -679,7 +764,7 @@ export function WhatsAppConfig() {
                           ...prev,
                           accessToken: '',
                           tokenEdited: true,
-                        }))
+                        }));
                       }
                     }}
                     onChange={(event) =>
@@ -768,7 +853,11 @@ export function WhatsAppConfig() {
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="flex gap-2">
-                  <Input readOnly value={webhookUrl} className="font-mono text-xs" />
+                  <Input
+                    readOnly
+                    value={webhookUrl}
+                    className="font-mono text-xs"
+                  />
                   <Button
                     size="icon"
                     variant="outline"
@@ -778,7 +867,10 @@ export function WhatsAppConfig() {
                   </Button>
                 </div>
                 {activeProvider === 'meta' && (
-                  <StatusHint status={currentStatus} error={config?.last_registration_error} />
+                  <StatusHint
+                    status={currentStatus}
+                    error={config?.last_registration_error}
+                  />
                 )}
               </CardContent>
             </Card>
@@ -823,12 +915,13 @@ export function WhatsAppConfig() {
             busy={busy}
             onConnect={() => void connectMirror(false)}
             onContinue={() => {
-              setMirrorDialogOpen(true)
-              void fetchMirrorStatus()
+              setMirrorDialogOpen(true);
+              void fetchMirrorStatus();
             }}
             onReplace={() => void replaceMirror()}
             onDisconnect={() => void disconnectMirror()}
           />
+          <MirrorChannelsManager />
         </TabsContent>
       </Tabs>
 
@@ -841,32 +934,26 @@ export function WhatsAppConfig() {
         onDisconnect={() => void disconnectMirror()}
       />
     </section>
-  )
+  );
 }
 
-function Field({
-  label,
-  children,
-}: {
-  label: string
-  children: ReactNode
-}) {
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
       <Label>{label}</Label>
       {children}
     </div>
-  )
+  );
 }
 
 function StatusHint({
   status,
   error,
 }: {
-  status: ProviderConfigResponse['provider_status']
-  error?: string | null
+  status: ProviderConfigResponse['provider_status'];
+  error?: string | null;
 }) {
-  const connected = status === 'connected'
+  const connected = status === 'connected';
   return (
     <Alert className={connected ? 'border-emerald-300 bg-emerald-50' : ''}>
       {connected ? (
@@ -874,14 +961,16 @@ function StatusHint({
       ) : (
         <XCircle className="size-4 text-red-600" />
       )}
-      <AlertTitle>{connected ? 'Conexão ativa' : 'Conexão pendente'}</AlertTitle>
+      <AlertTitle>
+        {connected ? 'Conexão ativa' : 'Conexão pendente'}
+      </AlertTitle>
       <AlertDescription>
         {connected
           ? 'A configuração ativa desta conta está pronta para uso.'
           : error || 'Salve e teste a conexão antes de usar o WhatsApp no CRM.'}
       </AlertDescription>
     </Alert>
-  )
+  );
 }
 
 function LegacyBaileysMirrorPanel({
@@ -892,17 +981,19 @@ function LegacyBaileysMirrorPanel({
   onStatus,
   onDisconnect,
 }: {
-  config: ProviderConfigResponse | null
-  busy: string | null
-  onSave: () => void
-  onConnect: () => void
-  onStatus: () => void
-  onDisconnect: () => void
+  config: ProviderConfigResponse | null;
+  busy: string | null;
+  onSave: () => void;
+  onConnect: () => void;
+  onStatus: () => void;
+  onDisconnect: () => void;
 }) {
-  const provider = 'baileys' satisfies Provider
-  const isActive = config?.provider === provider
-  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
-  const qrCode = isActive ? config?.provider_qr_code : null
+  const provider = 'baileys' satisfies Provider;
+  const isActive = config?.provider === provider;
+  const status = isActive
+    ? config?.provider_status || 'not_configured'
+    : 'not_configured';
+  const qrCode = isActive ? config?.provider_qr_code : null;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
@@ -926,9 +1017,10 @@ function LegacyBaileysMirrorPanel({
             <Smartphone className="size-4" />
             <AlertTitle>Modo espelhamento: somente leitura</AlertTitle>
             <AlertDescription>
-              As mensagens recebidas e as respostas enviadas pelo celular aparecem
-              na caixa de entrada. Envio pelo CRM, campanhas, templates, IA
-              automática e fluxos de resposta ficam bloqueados nesse modo.
+              As mensagens recebidas e as respostas enviadas pelo celular
+              aparecem na caixa de entrada. Envio pelo CRM, campanhas,
+              templates, IA automática e fluxos de resposta ficam bloqueados
+              nesse modo.
             </AlertDescription>
           </Alert>
 
@@ -936,9 +1028,9 @@ function LegacyBaileysMirrorPanel({
             <AlertTriangle className="size-4" />
             <AlertTitle>Alternativa prática, não oficial</AlertTitle>
             <AlertDescription>
-              Esta conexão usa WhatsApp Web por baixo. É útil para acompanhamento
-              rápido, criação de contatos e oportunidades, mas não substitui a API
-              oficial da Meta em operações formais.
+              Esta conexão usa WhatsApp Web por baixo. É útil para
+              acompanhamento rápido, criação de contatos e oportunidades, mas
+              não substitui a API oficial da Meta em operações formais.
             </AlertDescription>
           </Alert>
 
@@ -959,7 +1051,11 @@ function LegacyBaileysMirrorPanel({
               )}
               Conectar com QR Code
             </Button>
-            <Button variant="outline" onClick={onStatus} disabled={busy === 'status'}>
+            <Button
+              variant="outline"
+              onClick={onStatus}
+              disabled={busy === 'status'}
+            >
               {busy === 'status' ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
@@ -987,7 +1083,8 @@ function LegacyBaileysMirrorPanel({
         <CardHeader>
           <CardTitle>QR Code do espelhamento</CardTitle>
           <CardDescription>
-            Abra o WhatsApp no celular, entre em aparelhos conectados e leia o QR Code.
+            Abra o WhatsApp no celular, entre em aparelhos conectados e leia o
+            QR Code.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -1001,7 +1098,7 @@ function LegacyBaileysMirrorPanel({
               />
             </div>
           ) : (
-            <div className="flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed bg-muted p-4 text-center text-sm text-muted-foreground">
+            <div className="bg-muted text-muted-foreground flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed p-4 text-center text-sm">
               Ative o espelhamento e clique em Conectar com QR Code. O worker
               DOMINA Mirror precisa estar rodando para gerar o QR.
             </div>
@@ -1017,10 +1114,10 @@ function LegacyBaileysMirrorPanel({
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }
 
-void LegacyBaileysMirrorPanel
+void LegacyBaileysMirrorPanel;
 
 function SimplifiedBaileysMirrorPanel({
   config,
@@ -1030,17 +1127,19 @@ function SimplifiedBaileysMirrorPanel({
   onReplace,
   onDisconnect,
 }: {
-  config: ProviderConfigResponse | null
-  busy: string | null
-  onConnect: () => void
-  onContinue: () => void
-  onReplace: () => void
-  onDisconnect: () => void
+  config: ProviderConfigResponse | null;
+  busy: string | null;
+  onConnect: () => void;
+  onContinue: () => void;
+  onReplace: () => void;
+  onDisconnect: () => void;
 }) {
-  const isActive = config?.provider === 'baileys'
-  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
-  const connected = status === 'connected'
-  const connecting = status === 'connecting' || status === 'qr_pending'
+  const isActive = config?.provider === 'baileys';
+  const status = isActive
+    ? config?.provider_status || 'not_configured'
+    : 'not_configured';
+  const connected = status === 'connected';
+  const connecting = status === 'connecting' || status === 'qr_pending';
 
   return (
     <Card className="max-w-3xl">
@@ -1049,7 +1148,8 @@ function SimplifiedBaileysMirrorPanel({
           <div className="space-y-1">
             <CardTitle>DOMINA Mirror</CardTitle>
             <CardDescription>
-              Leia e organize no CRM as conversas do seu WhatsApp, sem API externa.
+              Envie, receba e organize no CRM as conversas do seu WhatsApp, sem
+              API externa.
             </CardDescription>
           </div>
           <Badge variant="outline" className={statusTone(status)}>
@@ -1066,18 +1166,22 @@ function SimplifiedBaileysMirrorPanel({
             <div>
               <p className="font-medium">WhatsApp conectado</p>
               <p className="text-sm text-emerald-800">
-                {config?.provider_phone || 'As novas conversas já serão espelhadas no DOMINA.'}
+                {config?.provider_phone ||
+                  'As novas conversas já serão espelhadas no DOMINA.'}
               </p>
             </div>
           </div>
         ) : (
-          <div className="flex gap-3 rounded-lg border bg-muted/40 p-4">
-            <Smartphone className="mt-0.5 size-5 shrink-0 text-primary" />
+          <div className="bg-muted/40 flex gap-3 rounded-lg border p-4">
+            <Smartphone className="text-primary mt-0.5 size-5 shrink-0" />
             <div className="space-y-1 text-sm">
-              <p className="font-medium text-foreground">Conexão rápida por QR Code</p>
+              <p className="text-foreground font-medium">
+                Conexão rápida por QR Code
+              </p>
               <p className="text-muted-foreground">
-                As mensagens aparecem no DOMINA, e você continua respondendo pelo celular.
-                O espelhamento é somente leitura e usa uma conexão não oficial do WhatsApp Web.
+                As mensagens de texto aparecem no DOMINA e podem ser respondidas
+                pelo CRM ou pelo celular. A conexão usa uma integração não
+                oficial do WhatsApp Web.
               </p>
             </div>
           </div>
@@ -1109,29 +1213,35 @@ function SimplifiedBaileysMirrorPanel({
             </Button>
           )}
           {connected && (
-            <Button variant="outline" onClick={onReplace} disabled={busy === 'baileys-connect'}>
+            <Button
+              variant="outline"
+              onClick={onReplace}
+              disabled={busy === 'baileys-connect'}
+            >
               <RotateCcw className="size-4" />
               Trocar WhatsApp
             </Button>
           )}
-          {isActive && status !== 'not_configured' && status !== 'disconnected' && (
-            <Button
-              variant="outline"
-              onClick={onDisconnect}
-              disabled={busy === 'baileys-disconnect'}
-            >
-              {busy === 'baileys-disconnect' ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <XCircle className="size-4" />
-              )}
-              Desconectar
-            </Button>
-          )}
+          {isActive &&
+            status !== 'not_configured' &&
+            status !== 'disconnected' && (
+              <Button
+                variant="outline"
+                onClick={onDisconnect}
+                disabled={busy === 'baileys-disconnect'}
+              >
+                {busy === 'baileys-disconnect' ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <XCircle className="size-4" />
+                )}
+                Desconectar
+              </Button>
+            )}
         </div>
       </CardContent>
     </Card>
-  )
+  );
 }
 
 function MirrorConnectDialog({
@@ -1142,23 +1252,27 @@ function MirrorConnectDialog({
   onRetry,
   onDisconnect,
 }: {
-  open: boolean
-  status: MirrorStatusResponse | null
-  busy: boolean
-  onOpenChange: (open: boolean) => void
-  onRetry: () => void
-  onDisconnect: () => void
+  open: boolean;
+  status: MirrorStatusResponse | null;
+  busy: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRetry: () => void;
+  onDisconnect: () => void;
 }) {
-  const connected = status?.provider_status === 'connected'
-  const failed = status?.provider_status === 'error'
-  const qrCode = status?.qr_code
+  const connected = status?.provider_status === 'connected';
+  const failed = status?.provider_status === 'error';
+  const qrCode = status?.qr_code;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {connected ? 'WhatsApp conectado' : failed ? 'Conexão não concluída' : 'Conectar WhatsApp'}
+            {connected
+              ? 'WhatsApp conectado'
+              : failed
+                ? 'Conexão não concluída'
+                : 'Conectar WhatsApp'}
           </DialogTitle>
           <DialogDescription>
             {connected
@@ -1176,7 +1290,9 @@ function MirrorConnectDialog({
             </span>
             <div>
               <p className="font-medium">Conexão realizada com sucesso</p>
-              {status?.phone && <p className="text-sm text-muted-foreground">{status.phone}</p>}
+              {status?.phone && (
+                <p className="text-muted-foreground text-sm">{status.phone}</p>
+              )}
             </div>
           </div>
         ) : failed ? (
@@ -1184,7 +1300,8 @@ function MirrorConnectDialog({
             <AlertTriangle className="size-4" />
             <AlertTitle>Não foi possível gerar ou ler o QR Code</AlertTitle>
             <AlertDescription>
-              {status?.last_error || 'O worker do DOMINA Mirror não respondeu a tempo.'}
+              {status?.last_error ||
+                'O worker do DOMINA Mirror não respondeu a tempo.'}
             </AlertDescription>
           </Alert>
         ) : (
@@ -1198,39 +1315,61 @@ function MirrorConnectDialog({
                   className="aspect-square w-full max-w-64 object-contain"
                 />
               ) : (
-                <div className="flex flex-col items-center gap-3 text-center text-sm text-muted-foreground">
-                  <Loader2 className="size-8 animate-spin text-primary" />
+                <div className="text-muted-foreground flex flex-col items-center gap-3 text-center text-sm">
+                  <Loader2 className="text-primary size-8 animate-spin" />
                   <div>
-                    <p className="font-medium text-foreground">Preparando seu QR Code</p>
+                    <p className="text-foreground font-medium">
+                      Preparando seu QR Code
+                    </p>
                     <p>Isso normalmente leva poucos segundos.</p>
                   </div>
                 </div>
               )}
             </div>
-            <ol className="grid gap-2 text-sm text-muted-foreground">
-              <li><strong className="text-foreground">1.</strong> Abra o WhatsApp no celular.</li>
-              <li><strong className="text-foreground">2.</strong> Toque em Aparelhos conectados.</li>
-              <li><strong className="text-foreground">3.</strong> Escolha Conectar um aparelho.</li>
-              <li><strong className="text-foreground">4.</strong> Aponte a câmera para este QR Code.</li>
+            <ol className="text-muted-foreground grid gap-2 text-sm">
+              <li>
+                <strong className="text-foreground">1.</strong> Abra o WhatsApp
+                no celular.
+              </li>
+              <li>
+                <strong className="text-foreground">2.</strong> Toque em
+                Aparelhos conectados.
+              </li>
+              <li>
+                <strong className="text-foreground">3.</strong> Escolha Conectar
+                um aparelho.
+              </li>
+              <li>
+                <strong className="text-foreground">4.</strong> Aponte a câmera
+                para este QR Code.
+              </li>
             </ol>
           </div>
         )}
 
         <DialogFooter className="gap-2 sm:justify-between">
           {!connected && status?.configured && (
-            <Button variant="ghost" onClick={onDisconnect}>Cancelar conexão</Button>
+            <Button variant="ghost" onClick={onDisconnect}>
+              Cancelar conexão
+            </Button>
           )}
           {failed && (
             <Button onClick={onRetry} disabled={busy}>
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              {busy ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <RefreshCw className="size-4" />
+              )}
               Tentar novamente
             </Button>
           )}
-          {connected && <Button onClick={() => onOpenChange(false)}>Concluir</Button>}
+          {connected && (
+            <Button onClick={() => onOpenChange(false)}>Concluir</Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
+  );
 }
 
 function QrProviderPanel({
@@ -1244,21 +1383,22 @@ function QrProviderPanel({
   onStatus,
   onDisconnect,
 }: {
-  provider: ExternalQrProvider
-  config: ProviderConfigResponse | null
-  form:
-    | Record<string, string>
-  busy: string | null
-  onChange: (field: string, value: string) => void
-  onSave: () => void
-  onConnect: () => void
-  onStatus: () => void
-  onDisconnect: () => void
+  provider: ExternalQrProvider;
+  config: ProviderConfigResponse | null;
+  form: Record<string, string>;
+  busy: string | null;
+  onChange: (field: string, value: string) => void;
+  onSave: () => void;
+  onConnect: () => void;
+  onStatus: () => void;
+  onDisconnect: () => void;
 }) {
-  const isActive = config?.provider === provider
-  const status = isActive ? config?.provider_status || 'not_configured' : 'not_configured'
-  const qrCode = isActive ? config?.provider_qr_code : null
-  const label = providerCopy[provider].label
+  const isActive = config?.provider === provider;
+  const status = isActive
+    ? config?.provider_status || 'not_configured'
+    : 'not_configured';
+  const qrCode = isActive ? config?.provider_qr_code : null;
+  const label = providerCopy[provider].label;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
@@ -1267,7 +1407,9 @@ function QrProviderPanel({
           <div className="flex items-start justify-between gap-3">
             <div>
               <CardTitle>{label}</CardTitle>
-              <CardDescription>{providerCopy[provider].description}</CardDescription>
+              <CardDescription>
+                {providerCopy[provider].description}
+              </CardDescription>
             </div>
             <Badge variant="outline" className={statusTone(status)}>
               {statusLabel(status)}
@@ -1292,7 +1434,9 @@ function QrProviderPanel({
               <Field label="Nome da instância">
                 <Input
                   value={form.instanceName || ''}
-                  onChange={(event) => onChange('instanceName', event.target.value)}
+                  onChange={(event) =>
+                    onChange('instanceName', event.target.value)
+                  }
                   placeholder="ex.: domina-suzy"
                 />
               </Field>
@@ -1301,7 +1445,7 @@ function QrProviderPanel({
                   type="password"
                   value={form.apiKey || ''}
                   onFocus={() => {
-                    if (form.apiKey === MASKED_TOKEN) onChange('apiKey', '')
+                    if (form.apiKey === MASKED_TOKEN) onChange('apiKey', '');
                   }}
                   onChange={(event) => onChange('apiKey', event.target.value)}
                   placeholder="Cole a apikey da Evolution"
@@ -1313,10 +1457,12 @@ function QrProviderPanel({
                   value={form.instanceToken || ''}
                   onFocus={() => {
                     if (form.instanceToken === MASKED_TOKEN) {
-                      onChange('instanceToken', '')
+                      onChange('instanceToken', '');
                     }
                   }}
-                  onChange={(event) => onChange('instanceToken', event.target.value)}
+                  onChange={(event) =>
+                    onChange('instanceToken', event.target.value)
+                  }
                   placeholder="Opcional, se sua Evolution exigir"
                 />
               </Field>
@@ -1326,7 +1472,9 @@ function QrProviderPanel({
               <Field label="ID da instância Z-API">
                 <Input
                   value={form.instanceId || ''}
-                  onChange={(event) => onChange('instanceId', event.target.value)}
+                  onChange={(event) =>
+                    onChange('instanceId', event.target.value)
+                  }
                   placeholder="ID da instância"
                 />
               </Field>
@@ -1336,10 +1484,12 @@ function QrProviderPanel({
                   value={form.instanceToken || ''}
                   onFocus={() => {
                     if (form.instanceToken === MASKED_TOKEN) {
-                      onChange('instanceToken', '')
+                      onChange('instanceToken', '');
                     }
                   }}
-                  onChange={(event) => onChange('instanceToken', event.target.value)}
+                  onChange={(event) =>
+                    onChange('instanceToken', event.target.value)
+                  }
                   placeholder="Token da instância"
                 />
               </Field>
@@ -1348,9 +1498,12 @@ function QrProviderPanel({
                   type="password"
                   value={form.clientToken || ''}
                   onFocus={() => {
-                    if (form.clientToken === MASKED_TOKEN) onChange('clientToken', '')
+                    if (form.clientToken === MASKED_TOKEN)
+                      onChange('clientToken', '');
                   }}
-                  onChange={(event) => onChange('clientToken', event.target.value)}
+                  onChange={(event) =>
+                    onChange('clientToken', event.target.value)
+                  }
                   placeholder="Client-Token da Z-API"
                 />
               </Field>
@@ -1374,7 +1527,10 @@ function QrProviderPanel({
               )}
               Salvar provedor
             </Button>
-            <Button onClick={onConnect} disabled={busy === `${provider}-connect`}>
+            <Button
+              onClick={onConnect}
+              disabled={busy === `${provider}-connect`}
+            >
               {busy === `${provider}-connect` ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
@@ -1382,7 +1538,11 @@ function QrProviderPanel({
               )}
               Conectar com QR Code
             </Button>
-            <Button variant="outline" onClick={onStatus} disabled={busy === 'status'}>
+            <Button
+              variant="outline"
+              onClick={onStatus}
+              disabled={busy === 'status'}
+            >
               {busy === 'status' ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
@@ -1424,7 +1584,7 @@ function QrProviderPanel({
               />
             </div>
           ) : (
-            <div className="flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed bg-muted text-center text-sm text-muted-foreground">
+            <div className="bg-muted text-muted-foreground flex aspect-square max-w-64 items-center justify-center rounded-lg border border-dashed text-center text-sm">
               Salve o provedor e clique em Conectar com QR Code.
             </div>
           )}
@@ -1432,7 +1592,11 @@ function QrProviderPanel({
           {isActive && config?.provider_webhook_url && (
             <div className="space-y-2">
               <Label>Webhook configurado</Label>
-              <Input readOnly value={config.provider_webhook_url} className="font-mono text-xs" />
+              <Input
+                readOnly
+                value={config.provider_webhook_url}
+                className="font-mono text-xs"
+              />
             </div>
           )}
 
@@ -1446,5 +1610,5 @@ function QrProviderPanel({
         </CardContent>
       </Card>
     </div>
-  )
+  );
 }

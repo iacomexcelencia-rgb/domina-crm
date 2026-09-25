@@ -1,6 +1,7 @@
-"use client";
+'use client';
 
-import { useEffect, useMemo, useState } from "react";
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -11,12 +12,12 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-} from "lucide-react";
+} from 'lucide-react';
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -24,17 +25,18 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Table,
   TableBody,
@@ -42,13 +44,18 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
-import { useAuth } from "@/hooks/use-auth";
+} from '@/components/ui/table';
+import { SaasCommandCenter } from '@/components/platform/saas-command-center';
+import { useAuth } from '@/hooks/use-auth';
 import {
   getBillingLabel,
   type BillingPeriod,
   type BillingStatus,
-} from "@/lib/billing/status";
+} from '@/lib/billing/status';
+import {
+  formatBrlFromCents,
+  WHATSAPP_EXTRA_MONTHLY_CENTS,
+} from '@/lib/billing/whatsapp-addons';
 
 interface PlatformAccount {
   id: string;
@@ -62,6 +69,7 @@ interface PlatformAccount {
   trial_ends_at: string | null;
   subscription_ends_at: string | null;
   manual_billing_note: string | null;
+  max_whatsapp_connections: number;
 }
 
 interface NewCompanyForm {
@@ -72,31 +80,31 @@ interface NewCompanyForm {
 }
 
 const emptyNewCompanyForm: NewCompanyForm = {
-  companyName: "",
-  ownerName: "",
-  ownerEmail: "",
-  temporaryPassword: "",
+  companyName: '',
+  ownerName: '',
+  ownerEmail: '',
+  temporaryPassword: '',
 };
 
 function generateTemporaryPassword() {
   const alphabet =
-    "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+    'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%';
   const bytes = new Uint32Array(14);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join(
-    "",
+    ''
   );
 }
 
 function formatDate(value: string | null) {
-  if (!value) return "-";
-  return new Intl.DateTimeFormat("pt-BR").format(new Date(value));
+  if (!value) return '-';
+  return new Intl.DateTimeFormat('pt-BR').format(new Date(value));
 }
 
 export default function AdminPage() {
   const { isPlatformAdmin, profileLoading } = useAuth();
   const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -117,11 +125,11 @@ export default function AdminPage() {
     setLoading(true);
     setError(null);
     const res = await fetch(
-      `/api/platform/accounts?q=${encodeURIComponent(query)}`,
+      `/api/platform/accounts?q=${encodeURIComponent(query)}`
     );
     const json = await res.json().catch(() => null);
     if (!res.ok) {
-      setError(json?.error ?? "Falha ao carregar contas");
+      setError(json?.error ?? 'Falha ao carregar contas');
       setLoading(false);
       return;
     }
@@ -153,7 +161,7 @@ export default function AdminPage() {
         expired: 0,
         canceled: 0,
         lifetime: 0,
-      } satisfies Record<BillingStatus | "total", number>,
+      } satisfies Record<BillingStatus | 'total', number>
     );
   }, [accounts]);
 
@@ -162,24 +170,25 @@ export default function AdminPage() {
     patch: Partial<
       Pick<
         PlatformAccount,
-        | "billing_status"
-        | "billing_period"
-        | "subscription_ends_at"
-        | "manual_billing_note"
+        | 'billing_status'
+        | 'billing_period'
+        | 'subscription_ends_at'
+        | 'manual_billing_note'
+        | 'max_whatsapp_connections'
       >
-    >,
+    >
   ) {
     setSavingId(account.id);
     setError(null);
     const nextStatus = patch.billing_status ?? account.billing_status;
     const nextPeriod =
-      nextStatus === "active"
-        ? (patch.billing_period ?? account.billing_period ?? "monthly")
+      nextStatus === 'active'
+        ? (patch.billing_period ?? account.billing_period ?? 'monthly')
         : null;
 
     const res = await fetch(`/api/platform/accounts/${account.id}/billing`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         billing_status: nextStatus,
         billing_period: nextPeriod,
@@ -187,18 +196,20 @@ export default function AdminPage() {
           patch.subscription_ends_at ?? account.subscription_ends_at,
         manual_billing_note:
           patch.manual_billing_note ?? account.manual_billing_note,
+        max_whatsapp_connections:
+          patch.max_whatsapp_connections ?? account.max_whatsapp_connections,
       }),
     });
     const json = await res.json().catch(() => null);
     if (!res.ok) {
-      setError(json?.error ?? "Falha ao atualizar assinatura");
+      setError(json?.error ?? 'Falha ao atualizar assinatura');
       setSavingId(null);
       return;
     }
     setAccounts((current) =>
       current.map((item) =>
-        item.id === account.id ? { ...item, ...json.account } : item,
-      ),
+        item.id === account.id ? { ...item, ...json.account } : item
+      )
     );
     setSavingId(null);
   }
@@ -224,9 +235,9 @@ export default function AdminPage() {
       password: newCompanyForm.temporaryPassword,
     };
 
-    const response = await fetch("/api/platform/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
+    const response = await fetch('/api/platform/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...newCompanyForm,
         confirmIsolatedAccount: true,
@@ -235,7 +246,7 @@ export default function AdminPage() {
     const json = await response.json().catch(() => null);
 
     if (!response.ok) {
-      setNewCompanyError(json?.error ?? "Não foi possível criar a empresa.");
+      setNewCompanyError(json?.error ?? 'Não foi possível criar a empresa.');
       setCreatingCompany(false);
       return;
     }
@@ -268,10 +279,10 @@ export default function AdminPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-foreground text-2xl font-bold tracking-tight">
-            Admin global
+            Central de comando do DOMINA
           </h1>
           <p className="text-muted-foreground mt-1 text-sm">
-            Controle manual de trials, assinaturas e contas vitalicias.
+            Gestão executiva do SaaS, assinaturas e saúde dos clientes.
           </p>
         </div>
         <div className="flex gap-2">
@@ -332,7 +343,7 @@ export default function AdminPage() {
                   type="button"
                   onClick={() =>
                     navigator.clipboard.writeText(
-                      `DOMINA CRM\nEmpresa: ${createdCredentials.companyName}\nE-mail: ${createdCredentials.email}\nSenha temporária: ${createdCredentials.password}`,
+                      `DOMINA CRM\nEmpresa: ${createdCredentials.companyName}\nE-mail: ${createdCredentials.email}\nSenha temporária: ${createdCredentials.password}`
                     )
                   }
                 >
@@ -430,7 +441,7 @@ export default function AdminPage() {
                   <div className="relative">
                     <Input
                       id="new-owner-password"
-                      type={showPassword ? "text" : "password"}
+                      type={showPassword ? 'text' : 'password'}
                       value={newCompanyForm.temporaryPassword}
                       onChange={(event) =>
                         setNewCompanyForm((current) => ({
@@ -451,7 +462,7 @@ export default function AdminPage() {
                       className="absolute top-1/2 right-1 -translate-y-1/2"
                       onClick={() => setShowPassword((current) => !current)}
                       aria-label={
-                        showPassword ? "Ocultar senha" : "Mostrar senha"
+                        showPassword ? 'Ocultar senha' : 'Mostrar senha'
                       }
                     >
                       {showPassword ? (
@@ -506,7 +517,7 @@ export default function AdminPage() {
                   ) : (
                     <Plus className="size-4" />
                   )}
-                  {creatingCompany ? "Criando..." : "Criar empresa"}
+                  {creatingCompany ? 'Criando...' : 'Criar empresa'}
                 </Button>
               </DialogFooter>
             </form>
@@ -514,195 +525,256 @@ export default function AdminPage() {
         </DialogContent>
       </Dialog>
 
-      <div className="grid gap-3 sm:grid-cols-4">
-        <Card>
-          <CardContent className="py-4">
-            <p className="text-muted-foreground text-xs">Contas</p>
-            <p className="text-2xl font-semibold">{totals.total}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <p className="text-muted-foreground text-xs">Trial</p>
-            <p className="text-2xl font-semibold">{totals.trialing}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <p className="text-muted-foreground text-xs">Ativas</p>
-            <p className="text-2xl font-semibold">{totals.active}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="py-4">
-            <p className="text-muted-foreground text-xs">Vitalicias</p>
-            <p className="text-2xl font-semibold">{totals.lifetime}</p>
-          </CardContent>
-        </Card>
-      </div>
+      <Tabs defaultValue="overview" className="gap-5">
+        <TabsList>
+          <TabsTrigger value="overview">Visão executiva</TabsTrigger>
+          <TabsTrigger value="accounts">Empresas e assinaturas</TabsTrigger>
+        </TabsList>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-lg">
-            <ShieldCheck className="text-primary size-5" />
-            Contas empresariais
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex max-w-xl gap-2">
-            <div className="relative flex-1">
-              <Search className="text-muted-foreground absolute top-2.5 left-3 size-4" />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") loadAccounts();
-                }}
-                placeholder="Buscar por empresa, dono ou email"
-                className="pl-9"
-              />
-            </div>
-            <Button onClick={loadAccounts}>Buscar</Button>
+        <TabsContent value="overview">
+          <SaasCommandCenter />
+        </TabsContent>
+
+        <TabsContent value="accounts" className="space-y-5">
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Card>
+              <CardContent className="py-4">
+                <p className="text-muted-foreground text-xs">Contas</p>
+                <p className="text-2xl font-semibold">{totals.total}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="py-4">
+                <p className="text-muted-foreground text-xs">Temporários</p>
+                <p className="text-2xl font-semibold">{totals.trialing}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="py-4">
+                <p className="text-muted-foreground text-xs">Ativas</p>
+                <p className="text-2xl font-semibold">{totals.active}</p>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="py-4">
+                <p className="text-muted-foreground text-xs">Vitalicias</p>
+                <p className="text-2xl font-semibold">{totals.lifetime}</p>
+              </CardContent>
+            </Card>
           </div>
 
-          {error ? (
-            <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border p-3 text-sm">
-              {error}
-            </div>
-          ) : null}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-lg">
+                <ShieldCheck className="text-primary size-5" />
+                Contas empresariais
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex max-w-xl gap-2">
+                <div className="relative flex-1">
+                  <Search className="text-muted-foreground absolute top-2.5 left-3 size-4" />
+                  <Input
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') loadAccounts();
+                    }}
+                    placeholder="Buscar por empresa, dono ou email"
+                    className="pl-9"
+                  />
+                </div>
+                <Button onClick={loadAccounts}>Buscar</Button>
+              </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Empresa</TableHead>
-                <TableHead>Dono</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Plano</TableHead>
-                <TableHead>Vencimento</TableHead>
-                <TableHead>Nota</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {accounts.map((account) => (
-                <TableRow key={account.id}>
-                  <TableCell>
-                    <div className="font-medium">{account.name}</div>
-                    <div className="text-muted-foreground text-xs">
-                      {account.member_count} membro
-                      {account.member_count === 1 ? "" : "s"}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <div>{account.owner_name ?? "-"}</div>
-                    <div className="text-muted-foreground text-xs">
-                      {account.owner_email ?? "-"}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Select
-                      value={account.billing_status}
-                      onValueChange={(value) =>
-                        updateBilling(account, {
-                          billing_status: value as BillingStatus,
-                        })
-                      }
-                      disabled={savingId === account.id}
-                    >
-                      <SelectTrigger className="w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {(
-                          [
-                            "trialing",
-                            "active",
-                            "past_due",
-                            "expired",
-                            "canceled",
-                            "lifetime",
-                          ] as BillingStatus[]
-                        ).map((status) => (
-                          <SelectItem key={status} value={status}>
-                            {getBillingLabel(status)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </TableCell>
-                  <TableCell>
-                    {account.billing_status === "active" ? (
-                      <Select
-                        value={account.billing_period ?? "monthly"}
-                        onValueChange={(value) =>
-                          updateBilling(account, {
-                            billing_period: value as BillingPeriod,
-                          })
-                        }
-                        disabled={savingId === account.id}
-                      >
-                        <SelectTrigger className="w-28">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="monthly">Mensal</SelectItem>
-                          <SelectItem value="annual">Anual</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <Badge variant="outline">
-                        {account.billing_status === "lifetime"
-                          ? "Sem vencimento"
-                          : "Manual"}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <div className="min-w-36">
-                      <Input
-                        type="date"
-                        defaultValue={
-                          account.subscription_ends_at
-                            ? account.subscription_ends_at.slice(0, 10)
-                            : ""
-                        }
-                        disabled={
-                          savingId === account.id ||
-                          account.billing_status === "lifetime"
-                        }
-                        onBlur={(event) => {
-                          if (!event.target.value) return;
-                          updateBilling(account, {
-                            subscription_ends_at: event.target.value,
-                          });
-                        }}
-                      />
-                      <p className="text-muted-foreground mt-1 text-xs">
-                        Trial: {formatDate(account.trial_ends_at)}
-                      </p>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Label className="sr-only" htmlFor={`note-${account.id}`}>
-                      Nota
-                    </Label>
-                    <Textarea
-                      id={`note-${account.id}`}
-                      defaultValue={account.manual_billing_note ?? ""}
-                      disabled={savingId === account.id}
-                      className="min-h-16 w-56"
-                      onBlur={(event) =>
-                        updateBilling(account, {
-                          manual_billing_note: event.target.value,
-                        })
-                      }
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+              {error ? (
+                <div className="border-destructive/30 bg-destructive/10 text-destructive rounded-lg border p-3 text-sm">
+                  {error}
+                </div>
+              ) : null}
+
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Empresa</TableHead>
+                    <TableHead>Dono</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Plano</TableHead>
+                    <TableHead>Vencimento</TableHead>
+                    <TableHead>WhatsApps</TableHead>
+                    <TableHead>Nota</TableHead>
+                    <TableHead className="text-right">Suporte</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {accounts.map((account) => (
+                    <TableRow key={account.id}>
+                      <TableCell>
+                        <div className="font-medium">{account.name}</div>
+                        <div className="text-muted-foreground text-xs">
+                          {account.member_count} membro
+                          {account.member_count === 1 ? '' : 's'}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div>{account.owner_name ?? '-'}</div>
+                        <div className="text-muted-foreground text-xs">
+                          {account.owner_email ?? '-'}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Select
+                          value={account.billing_status}
+                          onValueChange={(value) =>
+                            updateBilling(account, {
+                              billing_status: value as BillingStatus,
+                            })
+                          }
+                          disabled={savingId === account.id}
+                        >
+                          <SelectTrigger className="w-40">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(
+                              [
+                                'trialing',
+                                'active',
+                                'past_due',
+                                'expired',
+                                'canceled',
+                                'lifetime',
+                              ] as BillingStatus[]
+                            ).map((status) => (
+                              <SelectItem key={status} value={status}>
+                                {getBillingLabel(status)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell>
+                        {account.billing_status === 'active' ? (
+                          <Select
+                            value={account.billing_period ?? 'monthly'}
+                            onValueChange={(value) =>
+                              updateBilling(account, {
+                                billing_period: value as BillingPeriod,
+                              })
+                            }
+                            disabled={savingId === account.id}
+                          >
+                            <SelectTrigger className="w-28">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="monthly">Mensal</SelectItem>
+                              <SelectItem value="annual">Anual</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <Badge variant="outline">
+                            {account.billing_status === 'lifetime'
+                              ? 'Sem vencimento'
+                              : 'Manual'}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="min-w-36">
+                          <Input
+                            type="date"
+                            defaultValue={
+                              account.subscription_ends_at
+                                ? account.subscription_ends_at.slice(0, 10)
+                                : ''
+                            }
+                            disabled={
+                              savingId === account.id ||
+                              account.billing_status === 'lifetime'
+                            }
+                            onBlur={(event) => {
+                              if (!event.target.value) return;
+                              updateBilling(account, {
+                                subscription_ends_at: event.target.value,
+                              });
+                            }}
+                          />
+                          <p className="text-muted-foreground mt-1 text-xs">
+                            Temporário: {formatDate(account.trial_ends_at)}
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="w-28">
+                          <Input
+                            type="number"
+                            min={1}
+                            max={50}
+                            defaultValue={account.max_whatsapp_connections || 1}
+                            disabled={savingId === account.id}
+                            onBlur={(event) => {
+                              const value = Number(event.target.value);
+                              if (
+                                Number.isInteger(value) &&
+                                value >= 1 &&
+                                value <= 50 &&
+                                value !== account.max_whatsapp_connections
+                              ) {
+                                void updateBilling(account, {
+                                  max_whatsapp_connections: value,
+                                });
+                              }
+                            }}
+                          />
+                          <p className="text-muted-foreground mt-1 text-xs">
+                            + {formatBrlFromCents(WHATSAPP_EXTRA_MONTHLY_CENTS)}{' '}
+                            por extra
+                          </p>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Label
+                          className="sr-only"
+                          htmlFor={`note-${account.id}`}
+                        >
+                          Nota
+                        </Label>
+                        <Textarea
+                          id={`note-${account.id}`}
+                          defaultValue={account.manual_billing_note ?? ''}
+                          disabled={savingId === account.id}
+                          className="min-h-16 w-56"
+                          onBlur={(event) =>
+                            updateBilling(account, {
+                              manual_billing_note: event.target.value,
+                            })
+                          }
+                        />
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          render={
+                            <Link
+                              href={`/admin/accounts/${account.id}/preview`}
+                              prefetch={false}
+                            />
+                          }
+                        >
+                          <Eye className="size-4" />
+                          Visualizar
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

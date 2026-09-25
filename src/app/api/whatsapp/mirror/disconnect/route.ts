@@ -2,14 +2,22 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { mirrorStatusFromRow } from '@/lib/whatsapp/mirror-state'
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const ctx = await requireRole('admin')
-    const { data: existing, error: loadError } = await ctx.supabase
+    const body = await request.json().catch(() => ({}))
+    const connectionId =
+      typeof body?.connection_id === 'string' ? body.connection_id : null
+    let existingQuery = ctx.supabase
       .from('whatsapp_config')
-      .select('provider_session_generation')
+      .select('id, provider_session_generation')
       .eq('account_id', ctx.accountId)
-      .maybeSingle()
+      .eq('provider', 'baileys')
+    existingQuery = connectionId
+      ? existingQuery.eq('id', connectionId)
+      : existingQuery.eq('is_primary', true)
+    const { data: existing, error: loadError } =
+      await existingQuery.maybeSingle()
 
     if (loadError) {
       console.error('[whatsapp/mirror/disconnect] load failed:', loadError)
@@ -43,6 +51,7 @@ export async function POST() {
         connected_at: null,
         updated_at: now,
       })
+      .eq('id', existing.id)
       .eq('account_id', ctx.accountId)
       .select('*')
       .single()

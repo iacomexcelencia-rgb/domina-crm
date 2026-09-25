@@ -1,29 +1,30 @@
-"use client";
+'use client';
 
-import { useState, useEffect } from "react";
-import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
-import { useAuth } from "@/hooks/use-auth";
-import { CURRENCIES } from "@/lib/currency";
+import { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
+import { useAuth } from '@/hooks/use-auth';
+import { CURRENCIES } from '@/lib/currency';
 import type {
   Contact,
+  ContactNote,
   Conversation,
   Deal,
   DealOutcomeType,
   DealStatus,
   PipelineStage,
   Profile,
-} from "@/types";
+} from '@/types';
 import {
   Sheet,
   SheetContent,
   SheetHeader,
   SheetTitle,
-} from "@/components/ui/sheet";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+} from '@/components/ui/sheet';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Check,
   X,
@@ -31,17 +32,22 @@ import {
   RotateCcw,
   Trash2,
   MessageSquare,
+  CalendarPlus,
+  StickyNote,
   DollarSign,
   Loader2,
-} from "lucide-react";
-import { toast } from "sonner";
+} from 'lucide-react';
+import { toast } from 'sonner';
 import {
   BRAZIL_STATES,
   normalizeCity,
   normalizeStateCode,
-} from "@/lib/contacts/location";
-import { DealOutcomeDialog } from "@/components/pipelines/deal-outcome-dialog";
-import { fetchPagedRows } from "@/lib/supabase/fetch-paged";
+} from '@/lib/contacts/location';
+import { DealOutcomeDialog } from '@/components/pipelines/deal-outcome-dialog';
+import { fetchPagedRows } from '@/lib/supabase/fetch-paged';
+import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import { AppointmentDialog } from '@/components/contacts/appointment-dialog';
+import { upsertDealFinancial } from '@/lib/deals/financials';
 
 interface DealFormProps {
   open: boolean;
@@ -63,18 +69,21 @@ export function DealForm({
   onSaved,
 }: DealFormProps) {
   const supabase = createClient();
-  const { accountId, defaultCurrency } = useAuth();
+  const { accountId, defaultCurrency, canEditSettings } = useAuth();
 
-  const [title, setTitle] = useState("");
-  const [value, setValue] = useState("");
+  const [title, setTitle] = useState('');
+  const [value, setValue] = useState('');
   const [currency, setCurrency] = useState(defaultCurrency);
-  const [contactId, setContactId] = useState("");
-  const [stageId, setStageId] = useState("");
-  const [assignedTo, setAssignedTo] = useState("");
-  const [expectedCloseDate, setExpectedCloseDate] = useState("");
-  const [notes, setNotes] = useState("");
-  const [city, setCity] = useState("");
-  const [stateCode, setStateCode] = useState("");
+  const [contactId, setContactId] = useState('');
+  const [newContactName, setNewContactName] = useState('');
+  const [newContactPhone, setNewContactPhone] = useState('');
+  const [stageId, setStageId] = useState('');
+  const [assignedTo, setAssignedTo] = useState('');
+  const [expectedCloseDate, setExpectedCloseDate] = useState('');
+  const [newNote, setNewNote] = useState('');
+  const [contactNotes, setContactNotes] = useState<ContactNote[]>([]);
+  const [city, setCity] = useState('');
+  const [stateCode, setStateCode] = useState('');
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
@@ -83,49 +92,52 @@ export function DealForm({
 
   const [saving, setSaving] = useState(false);
   const [statusAction, setStatusAction] = useState<DealStatus | null>(null);
-  const [outcomeAction, setOutcomeAction] =
-    useState<DealOutcomeType | null>(null);
+  const [outcomeAction, setOutcomeAction] = useState<DealOutcomeType | null>(
+    null
+  );
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [appointmentOpen, setAppointmentOpen] = useState(false);
 
   const selectedContact =
     contacts.find((contact) => contact.id === contactId) ??
     (deal?.contact_id === contactId ? deal.contact : undefined);
 
-  // Reset the form fields every time the sheet opens or its input
-  // props change. This is a legitimate prop-driven sync; the rule is
-  // over-cautious here, hence the block-level disable.
-  /* eslint-disable react-hooks/set-state-in-effect */
+  // Reset the form fields every time the sheet opens or its input props change.
   useEffect(() => {
     if (!open) return;
     setConfirmDelete(false);
     if (deal) {
       setTitle(deal.title);
-      setValue(String(deal.value ?? ""));
+      setValue(String(deal.value ?? ''));
       setCurrency(deal.currency || defaultCurrency);
       // contact_id is nullable when the contact has been deleted
       // (migration 004: ON DELETE SET NULL). "" means "no selection".
-      setContactId(deal.contact_id ?? "");
+      setContactId(deal.contact_id ?? '');
+      setNewContactName('');
+      setNewContactPhone('');
       setStageId(deal.stage_id);
-      setAssignedTo(deal.assigned_to ?? "");
-      setExpectedCloseDate(deal.expected_close_date ?? "");
-      setNotes(deal.notes ?? "");
-      setCity(deal.contact?.city ?? "");
-      setStateCode(deal.contact?.state_code ?? "");
+      setAssignedTo(deal.assigned_to ?? '');
+      setExpectedCloseDate(deal.expected_close_date ?? '');
+      setNewNote('');
+      setCity(deal.contact?.city ?? '');
+      setStateCode(deal.contact?.state_code ?? '');
     } else {
-      setTitle("");
-      setValue("");
+      setTitle('');
+      setValue('');
       setCurrency(defaultCurrency);
-      setContactId("");
-      setStageId(defaultStageId || stages[0]?.id || "");
-      setAssignedTo("");
-      setExpectedCloseDate("");
-      setNotes("");
-      setCity("");
-      setStateCode("");
+      setContactId('');
+      setNewContactName('');
+      setNewContactPhone('');
+      setStageId(defaultStageId || stages[0]?.id || '');
+      setAssignedTo('');
+      setExpectedCloseDate('');
+      setNewNote('');
+      setCity('');
+      setStateCode('');
     }
   }, [open, deal, defaultStageId, stages, defaultCurrency]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   // Load supporting data once the sheet is open
   useEffect(() => {
@@ -135,13 +147,13 @@ export function DealForm({
       const [contactRows, p] = await Promise.all([
         fetchPagedRows((from, to) =>
           supabase
-            .from("contacts")
-            .select("*")
-            .order("name")
-            .order("id")
-            .range(from, to),
+            .from('contacts')
+            .select('*')
+            .order('name')
+            .order('id')
+            .range(from, to)
         ),
-        supabase.from("profiles").select("*").order("full_name"),
+        supabase.from('profiles').select('*').order('full_name'),
       ]);
       if (cancelled) return;
       setContacts(contactRows as Contact[]);
@@ -157,17 +169,16 @@ export function DealForm({
   // case runs setLinkedConversation inside the async fetch callback.
   useEffect(() => {
     if (!open || !contactId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLinkedConversation(null);
       return;
     }
     let cancelled = false;
     (async () => {
       const { data } = await supabase
-        .from("conversations")
-        .select("*")
-        .eq("contact_id", contactId)
-        .order("last_message_at", { ascending: false })
+        .from('conversations')
+        .select('*')
+        .eq('contact_id', contactId)
+        .order('last_message_at', { ascending: false })
         .limit(1)
         .maybeSingle();
       if (cancelled) return;
@@ -176,10 +187,10 @@ export function DealForm({
 
       if (!deal && conversation?.assigned_agent_id) {
         const { data: assignee } = await supabase
-          .from("profiles")
-          .select("id")
-          .eq("user_id", conversation.assigned_agent_id)
-          .eq("account_id", accountId)
+          .from('profiles')
+          .select('id')
+          .eq('user_id', conversation.assigned_agent_id)
+          .eq('account_id', accountId)
           .maybeSingle();
         if (!cancelled && assignee?.id) setAssignedTo(assignee.id);
       }
@@ -189,76 +200,240 @@ export function DealForm({
     };
   }, [open, contactId, deal, accountId, supabase]);
 
+  const refreshNotes = async (targetContactId = contactId) => {
+    if (!targetContactId) {
+      setContactNotes([]);
+      return;
+    }
+    const { data } = await supabase
+      .from('contact_notes')
+      .select('*')
+      .eq('contact_id', targetContactId)
+      .order('created_at', { ascending: false })
+      .limit(5);
+    setContactNotes((data ?? []) as ContactNote[]);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshNotes(contactId);
+    // refreshNotes is intentionally scoped to the selected contact.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, contactId]);
+
+  async function handleAddNote() {
+    if (!contactId || !newNote.trim() || !accountId) return;
+    setSavingNote(true);
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const user = session?.user;
+    if (!user) {
+      toast.error('Você precisa estar autenticado');
+      setSavingNote(false);
+      return;
+    }
+
+    const { error } = await supabase.from('contact_notes').insert({
+      contact_id: contactId,
+      account_id: accountId,
+      user_id: user.id,
+      note_text: newNote.trim(),
+    });
+    setSavingNote(false);
+    if (error) {
+      toast.error('Não foi possível adicionar a nota');
+      return;
+    }
+    setNewNote('');
+    await refreshNotes(contactId);
+    onSaved();
+    toast.success('Nota adicionada');
+  }
+
   async function handleSave() {
-    if (!title.trim() || !contactId || !stageId) {
-      toast.error("Título, contato e etapa são obrigatórios");
+    if (!title.trim() || !stageId) {
+      toast.error('Título e etapa são obrigatórios');
+      return;
+    }
+    if (!contactId && !newContactPhone.trim()) {
+      toast.error('Selecione um contato ou informe o telefone');
       return;
     }
     setSaving(true);
 
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const user = session?.user;
+    if (!user) {
+      toast.error('Você precisa estar autenticado');
+      setSaving(false);
+      return;
+    }
+    if (!accountId) {
+      toast.error('Seu perfil não está vinculado a uma conta.');
+      setSaving(false);
+      return;
+    }
+
+    let resolvedContactId = contactId;
+    let contactCreated = false;
+    let contactReused = false;
+
+    if (!resolvedContactId) {
+      const phone = newContactPhone.trim();
+      const existingContact = await findExistingContact(
+        supabase,
+        accountId,
+        phone
+      );
+
+      if (existingContact) {
+        resolvedContactId = existingContact.id;
+        contactReused = true;
+      } else {
+        const { data: createdContact, error: createContactError } =
+          await supabase
+            .from('contacts')
+            .insert({
+              user_id: user.id,
+              account_id: accountId,
+              name: newContactName.trim() || title.trim(),
+              phone,
+              city: normalizeCity(city),
+              state_code: normalizeStateCode(stateCode),
+            })
+            .select('id')
+            .single();
+
+        if (createContactError) {
+          if (isUniqueViolation(createContactError)) {
+            const racedContact = await findExistingContact(
+              supabase,
+              accountId,
+              phone
+            );
+            if (racedContact) {
+              resolvedContactId = racedContact.id;
+              contactReused = true;
+            }
+          }
+
+          if (!resolvedContactId) {
+            toast.error('Não foi possível criar o contato');
+            setSaving(false);
+            return;
+          }
+        } else {
+          resolvedContactId = createdContact.id;
+          contactCreated = true;
+        }
+      }
+    }
+
     const { error: contactError } = await supabase
-      .from("contacts")
+      .from('contacts')
       .update({
         city: normalizeCity(city),
         state_code: normalizeStateCode(stateCode),
         updated_at: new Date().toISOString(),
       })
-      .eq("id", contactId);
+      .eq('id', resolvedContactId);
     if (contactError) {
-      toast.error("Não foi possível atualizar a localização do contato");
+      toast.error('Não foi possível atualizar a localização do contato');
       setSaving(false);
       return;
     }
 
     const payload = {
       title: title.trim(),
-      value: parseFloat(value) || 0,
+      value: 0,
       currency,
-      contact_id: contactId,
+      contact_id: resolvedContactId,
       pipeline_id: pipelineId,
       stage_id: stageId,
       assigned_to: assignedTo || null,
-      notes: notes.trim() || null,
+      notes: deal?.notes ?? null,
       expected_close_date: expectedCloseDate || null,
     };
 
+    let savedDealId = deal?.id ?? '';
+
     if (deal) {
       const { error } = await supabase
-        .from("deals")
+        .from('deals')
         .update(payload)
-        .eq("id", deal.id);
+        .eq('id', deal.id);
       if (error) {
-        toast.error("Não foi possível salvar o negócio");
+        toast.error('Não foi possível salvar o negócio');
         setSaving(false);
         return;
       }
     } else {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-      if (!user) {
-        toast.error("Você precisa estar autenticado");
-        setSaving(false);
-        return;
-      }
-      if (!accountId) {
-        toast.error("Seu perfil não está vinculado a uma conta.");
-        setSaving(false);
-        return;
-      }
-      const { error } = await supabase
-        .from("deals")
-        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" });
+      const { data: createdDeal, error } = await supabase
+        .from('deals')
+        .insert({
+          ...payload,
+          user_id: user.id,
+          account_id: accountId,
+          status: 'open',
+        })
+        .select('id')
+        .single();
       if (error) {
-        toast.error("Não foi possível criar o negócio");
+        toast.error('Não foi possível criar o negócio');
         setSaving(false);
         return;
+      }
+      savedDealId = createdDeal.id;
+    }
+
+    let financialFailed = false;
+    if (canEditSettings) {
+      try {
+        await upsertDealFinancial(supabase, {
+          dealId: savedDealId,
+          accountId,
+          value: parseFloat(value) || 0,
+          currency,
+        });
+      } catch {
+        financialFailed = true;
       }
     }
 
+    let noteFailed = false;
+    if (newNote.trim()) {
+      const { error: noteError } = await supabase.from('contact_notes').insert({
+        contact_id: resolvedContactId,
+        account_id: accountId,
+        user_id: user.id,
+        note_text: newNote.trim(),
+      });
+      noteFailed = !!noteError;
+    }
+
     setSaving(false);
-    toast.success(deal ? "Negócio atualizado" : "Negócio criado");
+    if (financialFailed || noteFailed) {
+      const missing = [
+        financialFailed ? 'o valor' : '',
+        noteFailed ? 'a nota' : '',
+      ].filter(Boolean);
+      toast.warning(
+        `Negócio salvo, mas não foi possível salvar ${missing.join(' e ')}`
+      );
+    } else {
+      toast.success(
+        deal
+          ? 'Negócio atualizado'
+          : contactCreated
+            ? 'Contato e negócio criados'
+            : contactReused
+              ? 'Negócio criado e contato existente vinculado'
+              : 'Negócio criado'
+      );
+    }
     onOpenChange(false);
     onSaved();
   }
@@ -267,16 +442,16 @@ export function DealForm({
     if (!deal) return;
     setStatusAction(status);
     const { error } =
-      status === "open"
-        ? await supabase.rpc("reopen_deal", { p_deal_id: deal.id })
-        : await supabase.from("deals").update({ status }).eq("id", deal.id);
+      status === 'open'
+        ? await supabase.rpc('reopen_deal', { p_deal_id: deal.id })
+        : await supabase.from('deals').update({ status }).eq('id', deal.id);
     setStatusAction(null);
     if (error) {
-      toast.error("Não foi possível atualizar o status do negócio");
+      toast.error('Não foi possível atualizar o status do negócio');
       return;
     }
     toast.success(
-      status === "won" ? "Negócio marcado como ganho" : "Negócio reaberto",
+      status === 'won' ? 'Negócio marcado como ganho' : 'Negócio reaberto'
     );
     onOpenChange(false);
     onSaved();
@@ -285,13 +460,13 @@ export function DealForm({
   async function handleDelete() {
     if (!deal) return;
     setDeleting(true);
-    const { error } = await supabase.from("deals").delete().eq("id", deal.id);
+    const { error } = await supabase.from('deals').delete().eq('id', deal.id);
     setDeleting(false);
     if (error) {
-      toast.error("Não foi possível excluir o negócio");
+      toast.error('Não foi possível excluir o negócio');
       return;
     }
-    toast.success("Negócio excluído");
+    toast.success('Negócio excluído');
     setConfirmDelete(false);
     onOpenChange(false);
     onSaved();
@@ -301,16 +476,16 @@ export function DealForm({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="bg-popover border-border text-popover-foreground sm:max-w-lg w-full p-0"
+        className="bg-popover border-border text-popover-foreground w-full p-0 sm:max-w-lg"
       >
         <div className="flex h-full flex-col">
-          <SheetHeader className="border-b border-border/50 p-4">
+          <SheetHeader className="border-border/50 border-b p-4">
             <SheetTitle className="text-popover-foreground">
-              {deal ? "Editar negócio" : "Novo negócio"}
+              {deal ? 'Editar negócio' : 'Novo negócio'}
             </SheetTitle>
           </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 space-y-4 overflow-y-auto p-4">
             <div className="grid gap-2">
               <Label className="text-muted-foreground">Título</Label>
               <Input
@@ -322,21 +497,23 @@ export function DealForm({
             </div>
 
             <div className="grid gap-2">
-              <Label className="text-muted-foreground">Contato</Label>
+              <Label className="text-muted-foreground">
+                Contato existente (opcional)
+              </Label>
               <select
                 value={contactId}
                 onChange={(e) => {
                   const nextContactId = e.target.value;
                   const selectedContact = contacts.find(
-                    (contact) => contact.id === nextContactId,
+                    (contact) => contact.id === nextContactId
                   );
                   setContactId(nextContactId);
-                  setCity(selectedContact?.city ?? "");
-                  setStateCode(selectedContact?.state_code ?? "");
+                  setCity(selectedContact?.city ?? '');
+                  setStateCode(selectedContact?.state_code ?? '');
                 }}
-                className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="border-border bg-muted text-foreground focus:border-primary focus:ring-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:ring-1"
               >
-                <option value="">Selecione um contato</option>
+                <option value="">Criar contato pelo telefone</option>
                 {contacts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name || c.phone}
@@ -344,20 +521,50 @@ export function DealForm({
                 ))}
               </select>
 
-              <div className="grid gap-2">
-                <Label className="text-muted-foreground">Telefone</Label>
-                <Input
-                  value={selectedContact?.phone ?? ""}
-                  readOnly
-                  placeholder="Telefone não informado"
-                  className="border-border bg-muted text-foreground"
-                />
-              </div>
+              {contactId ? (
+                <div className="grid gap-2">
+                  <Label className="text-muted-foreground">Telefone</Label>
+                  <Input
+                    value={selectedContact?.phone ?? ''}
+                    readOnly
+                    placeholder="Telefone não informado"
+                    className="border-border bg-muted text-foreground"
+                  />
+                </div>
+              ) : (
+                <div className="border-border/60 bg-muted/30 grid gap-3 rounded-lg border p-3">
+                  <div className="grid gap-2">
+                    <Label className="text-muted-foreground">
+                      Nome do contato (opcional)
+                    </Label>
+                    <Input
+                      value={newContactName}
+                      onChange={(e) => setNewContactName(e.target.value)}
+                      placeholder="Se vazio, usaremos o título do negócio"
+                      className="border-border bg-muted text-foreground"
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label className="text-muted-foreground">Telefone</Label>
+                    <Input
+                      value={newContactPhone}
+                      onChange={(e) => setNewContactPhone(e.target.value)}
+                      placeholder="Ex.: (79) 99999-9999"
+                      inputMode="tel"
+                      className="border-border bg-muted text-foreground"
+                    />
+                  </div>
+                  <p className="text-muted-foreground text-xs">
+                    Ao salvar, o contato será criado e vinculado à oportunidade.
+                    Não é necessário conectar o WhatsApp.
+                  </p>
+                </div>
+              )}
 
               {linkedConversation && (
                 <Link
                   href="/inbox"
-                  className="mt-1 inline-flex items-center gap-1.5 self-start rounded-md bg-primary/10 px-2 py-1 text-xs text-primary hover:bg-primary/20"
+                  className="bg-primary/10 text-primary hover:bg-primary/20 mt-1 inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1 text-xs"
                 >
                   <MessageSquare className="h-3 w-3" />
                   Abrir conversa vinculada
@@ -380,48 +587,54 @@ export function DealForm({
                 <select
                   value={stateCode}
                   onChange={(e) => setStateCode(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                  className="border-border bg-muted text-foreground focus:border-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none"
                 >
                   <option value="">-</option>
                   {BRAZIL_STATES.map((state) => (
-                    <option key={state} value={state}>{state}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-[1fr_110px] gap-3">
-              <div className="grid gap-2">
-                <Label className="text-muted-foreground">Valor</Label>
-                <div className="relative">
-                  <DollarSign className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    type="number"
-                    value={value}
-                    onChange={(e) => setValue(e.target.value)}
-                    placeholder="0"
-                    className="border-border bg-muted pl-7 text-foreground"
-                  />
-                </div>
-              </div>
-              <div className="grid gap-2">
-                <Label className="text-muted-foreground">Moeda</Label>
-                <select
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
-                >
-                  {CURRENCIES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code}
+                    <option key={state} value={state}>
+                      {state}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
 
+            {canEditSettings && (
+              <div className="grid grid-cols-[1fr_110px] gap-3">
+                <div className="grid gap-2">
+                  <Label className="text-muted-foreground">Valor</Label>
+                  <div className="relative">
+                    <DollarSign className="text-muted-foreground absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2" />
+                    <Input
+                      type="number"
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      placeholder="0"
+                      className="border-border bg-muted text-foreground pl-7"
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <Label className="text-muted-foreground">Moeda</Label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="border-border bg-muted text-foreground focus:border-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none"
+                  >
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             <div className="grid gap-2">
-              <Label className="text-muted-foreground">Previsão de fechamento</Label>
+              <Label className="text-muted-foreground">
+                Previsão de fechamento
+              </Label>
               <Input
                 type="date"
                 value={expectedCloseDate}
@@ -435,7 +648,7 @@ export function DealForm({
               <select
                 value={stageId}
                 onChange={(e) => setStageId(e.target.value)}
-                className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className="border-border bg-muted text-foreground focus:border-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none"
               >
                 {stages.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -450,7 +663,7 @@ export function DealForm({
               <select
                 value={assignedTo}
                 onChange={(e) => setAssignedTo(e.target.value)}
-                className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                className="border-border bg-muted text-foreground focus:border-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none"
               >
                 <option value="">Sem responsável</option>
                 {profiles.map((p) => (
@@ -461,26 +674,89 @@ export function DealForm({
               </select>
             </div>
 
-            <div className="grid gap-2">
-              <Label className="text-muted-foreground">Observações</Label>
+            <div className="border-border bg-muted/30 space-y-3 rounded-lg border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label className="text-muted-foreground flex items-center gap-1.5">
+                  <StickyNote className="size-4" />
+                  Adicionar nota
+                </Label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAppointmentOpen(true)}
+                  disabled={!contactId}
+                >
+                  <CalendarPlus className="size-4" />
+                  Novo agendamento
+                </Button>
+              </div>
               <Textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Adicione observações..."
-                className="min-h-[100px] border-border bg-muted text-foreground"
+                value={newNote}
+                onChange={(e) => setNewNote(e.target.value)}
+                placeholder="Registre o que foi conversado ou o próximo passo..."
+                className="border-border bg-muted text-foreground min-h-[80px]"
               />
+              {contactId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleAddNote}
+                  disabled={!newNote.trim() || savingNote}
+                >
+                  {savingNote ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <StickyNote className="size-4" />
+                  )}
+                  Adicionar nota agora
+                </Button>
+              ) : (
+                <p className="text-muted-foreground text-xs">
+                  A nota será adicionada ao histórico quando o negócio e o
+                  contato forem criados. Para agendar, salve primeiro.
+                </p>
+              )}
+
+              {contactNotes.length > 0 && (
+                <div className="border-border/60 space-y-2 border-t pt-3">
+                  <p className="text-muted-foreground text-[10px] font-medium tracking-wider uppercase">
+                    Notas recentes
+                  </p>
+                  {contactNotes.slice(0, 3).map((note) => (
+                    <div
+                      key={note.id}
+                      className="bg-background/60 rounded-md px-3 py-2"
+                    >
+                      <p className="text-muted-foreground line-clamp-2 text-xs whitespace-pre-wrap">
+                        {note.note_text}
+                      </p>
+                      <p className="text-muted-foreground/70 mt-1 text-[10px]">
+                        {new Date(note.created_at).toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {deal && (
-              <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <div className="border-border bg-muted/50 space-y-2 rounded-lg border p-3">
+                <p className="text-muted-foreground text-xs font-medium tracking-wider uppercase">
                   Status
                 </p>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2">
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setOutcomeAction("qualification")}
+                    onClick={() => setOutcomeAction('qualification')}
                     disabled={!!statusAction}
                     className="min-h-10 w-full"
                   >
@@ -489,39 +765,39 @@ export function DealForm({
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => handleStatusChange("won")}
-                    disabled={!!statusAction || deal.status === "won"}
-                    className="min-h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    onClick={() => handleStatusChange('won')}
+                    disabled={!!statusAction || deal.status === 'won'}
+                    className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-10 w-full gap-1.5 px-2 text-sm whitespace-nowrap disabled:opacity-50"
                   >
-                    {statusAction === "won" ? (
+                    {statusAction === 'won' ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <>
-                        <Check className="mr-1 h-4 w-4" />
+                        <Check className="h-4 w-4 shrink-0" />
                         Marcar como ganho
                       </>
                     )}
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => setOutcomeAction("disqualification")}
-                    disabled={!!statusAction || deal.status === "lost"}
+                    onClick={() => setOutcomeAction('disqualification')}
+                    disabled={!!statusAction || deal.status === 'lost'}
                     variant="destructive"
-                    className="min-h-10 w-full disabled:opacity-50"
+                    className="min-h-10 w-full gap-1.5 px-2 text-sm whitespace-nowrap disabled:opacity-50"
                   >
-                    <X className="h-4 w-4" />
-                    Marcar perdido
+                    <X className="h-4 w-4 shrink-0" />
+                    Marcar como perdido
                   </Button>
                 </div>
-                {deal.status && deal.status !== "open" && (
+                {deal.status && deal.status !== 'open' && (
                   <Button
                     type="button"
                     variant="ghost"
-                    onClick={() => handleStatusChange("open")}
+                    onClick={() => handleStatusChange('open')}
                     disabled={!!statusAction}
-                    className="w-full text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground w-full"
                   >
-                    {statusAction === "open" ? (
+                    {statusAction === 'open' ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
                     ) : (
                       <RotateCcw className="h-4 w-4" />
@@ -533,21 +809,30 @@ export function DealForm({
             )}
           </div>
 
-          <div className="border-t border-border/50 bg-popover/80 p-4">
+          <div className="border-border/50 bg-popover/80 border-t p-4">
             <div className="flex gap-2">
               <Button
                 variant="outline"
                 onClick={() => onOpenChange(false)}
-                className="flex-1 border-border bg-transparent text-muted-foreground hover:bg-muted"
+                className="border-border text-muted-foreground hover:bg-muted flex-1 bg-transparent"
               >
                 Cancelar
               </Button>
               <Button
                 onClick={handleSave}
-                disabled={saving || !title.trim() || !contactId || !stageId}
-                className="flex-1 bg-primary text-primary-foreground hover:bg-primary/90"
+                disabled={
+                  saving ||
+                  !title.trim() ||
+                  !stageId ||
+                  (!contactId && !newContactPhone.trim())
+                }
+                className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1"
               >
-                {saving ? "Salvando..." : deal ? "Salvar alterações" : "Criar negócio"}
+                {saving
+                  ? 'Salvando...'
+                  : deal
+                    ? 'Salvar alterações'
+                    : 'Criar negócio'}
               </Button>
             </div>
 
@@ -560,7 +845,7 @@ export function DealForm({
                       type="button"
                       onClick={() => setConfirmDelete(false)}
                       disabled={deleting}
-                      className="rounded px-2 py-1 text-muted-foreground hover:bg-muted"
+                      className="text-muted-foreground hover:bg-muted rounded px-2 py-1"
                     >
                       Cancelar
                     </button>
@@ -570,7 +855,7 @@ export function DealForm({
                       disabled={deleting}
                       className="rounded bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
                     >
-                      {deleting ? "Excluindo..." : "Confirmar"}
+                      {deleting ? 'Excluindo...' : 'Confirmar'}
                     </button>
                   </div>
                 </div>
@@ -598,6 +883,20 @@ export function DealForm({
             onSaved={() => {
               setOutcomeAction(null);
               onOpenChange(false);
+              onSaved();
+            }}
+          />
+        )}
+
+        {contactId && (
+          <AppointmentDialog
+            open={appointmentOpen}
+            onOpenChange={setAppointmentOpen}
+            contactId={contactId}
+            contactLabel={selectedContact?.name || selectedContact?.phone}
+            dealId={deal?.id}
+            onCreated={async () => {
+              await refreshNotes(contactId);
               onSaved();
             }}
           />

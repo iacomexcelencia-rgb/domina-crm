@@ -1,8 +1,9 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant nova (&:where([data-ui="nova"] *));
 
 @theme inline {
   --color-background: var(--background);
@@ -86,7 +87,7 @@
 /* ---- MODE: neutral surfaces ---- */
 
 :root,
-html[data-mode="dark"] {
+html[data-mode='dark'] {
   --background: oklch(0.13 0.045 262);
   --foreground: oklch(0.97 0.008 260);
   --card: oklch(0.17 0.047 262);
@@ -115,7 +116,7 @@ html[data-mode="dark"] {
   --sidebar-border: oklch(0.29 0.045 262);
 }
 
-html[data-mode="light"] {
+html[data-mode='light'] {
   --background: oklch(0.978 0.008 260);
   --foreground: oklch(0.235 0.065 262);
   --card: oklch(1 0 0);
@@ -147,7 +148,7 @@ html[data-mode="light"] {
 /* ---- ACCENT: primary color ---- */
 
 :root,
-html[data-theme="domina"] {
+html[data-theme='domina'] {
   --primary: oklch(0.57 0.235 264);
   --primary-foreground: oklch(0.985 0 0);
   --primary-hover: oklch(0.52 0.235 264);
@@ -159,6 +160,71 @@ html[data-theme="domina"] {
   --sidebar-primary: oklch(0.57 0.235 264);
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-ring: oklch(0.57 0.235 264);
+}
+
+/* ============================================================
+ * DOMINA NOVA — premium operational experience
+ *
+ * These overrides only exist below [data-ui="nova"]. Classic keeps the
+ * original tokens and DOM, which makes rollback immediate and safe.
+ * ============================================================ */
+
+html[data-ui='nova'][data-mode='light'] {
+  --background: oklch(0.972 0.012 258);
+  --foreground: oklch(0.205 0.07 263);
+  --card: oklch(0.995 0.005 258 / 0.92);
+  --card-2: oklch(0.952 0.022 258 / 0.88);
+  --card-foreground: oklch(0.205 0.07 263);
+  --popover: oklch(0.995 0.006 258 / 0.94);
+  --popover-foreground: oklch(0.205 0.07 263);
+  --secondary: oklch(0.938 0.03 258);
+  --secondary-foreground: oklch(0.25 0.07 263);
+  --muted: oklch(0.945 0.02 258);
+  --muted-foreground: oklch(0.49 0.045 260);
+  --accent: oklch(0.925 0.04 258);
+  --accent-foreground: oklch(0.24 0.075 263);
+  --border: oklch(0.875 0.028 258 / 0.78);
+  --input: oklch(0.885 0.03 258 / 0.88);
+  --sidebar: oklch(0.145 0.06 263);
+  --sidebar-foreground: oklch(0.97 0.008 260);
+  --sidebar-accent: oklch(0.22 0.075 263);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 0.08);
+  --radius: 0.9rem;
+  --nova-gold: oklch(0.76 0.145 82);
+  --nova-glow: oklch(0.59 0.23 264 / 0.2);
+  --nova-shadow: oklch(0.18 0.055 263 / 0.14);
+  --nova-shadow-sm: 0 18px 48px -38px var(--nova-shadow);
+  --nova-shadow-lg: 0 34px 90px -48px var(--nova-shadow);
+}
+
+html[data-ui='nova'][data-mode='dark'] {
+  --background: oklch(0.115 0.048 263);
+  --foreground: oklch(0.968 0.01 258);
+  --card: oklch(0.165 0.055 263 / 0.9);
+  --card-2: oklch(0.205 0.062 263 / 0.86);
+  --card-foreground: oklch(0.968 0.01 258);
+  --popover: oklch(0.17 0.055 263 / 0.95);
+  --popover-foreground: oklch(0.968 0.01 258);
+  --secondary: oklch(0.225 0.065 263);
+  --secondary-foreground: oklch(0.968 0.01 258);
+  --muted: oklch(0.205 0.048 263);
+  --muted-foreground: oklch(0.72 0.035 258);
+  --accent: oklch(0.24 0.075 263);
+  --accent-foreground: oklch(0.975 0.006 258);
+  --border: oklch(0.34 0.06 263 / 0.72);
+  --input: oklch(0.34 0.06 263 / 0.82);
+  --sidebar: oklch(0.105 0.052 263);
+  --sidebar-foreground: oklch(0.97 0.008 260);
+  --sidebar-accent: oklch(0.2 0.075 263);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 0.08);
+  --radius: 0.9rem;
+  --nova-gold: oklch(0.78 0.145 82);
+  --nova-glow: oklch(0.62 0.22 264 / 0.25);
+  --nova-shadow: oklch(0.055 0.04 263 / 0.65);
+  --nova-shadow-sm: 0 18px 52px -38px var(--nova-shadow);
+  --nova-shadow-lg: 0 38px 100px -48px var(--nova-shadow);
 }
 
 @layer base {
@@ -173,6 +239,27 @@ html[data-theme="domina"] {
   }
 }
 
+@layer base {
+  html[data-ui='nova'] body {
+    background-image:
+      radial-gradient(circle at 88% -10%, var(--nova-glow), transparent 31rem),
+      radial-gradient(
+        circle at 24% 108%,
+        oklch(0.76 0.145 82 / 0.07),
+        transparent 32rem
+      );
+    background-attachment: fixed;
+  }
+
+  html[data-ui='nova'] ::selection {
+    background: oklch(0.57 0.235 264 / 0.3);
+  }
+
+  html[data-ui='nova'] :focus-visible {
+    outline-offset: 3px;
+  }
+}
+
 @layer components {
   .auth-shell {
     background-color: var(--background);
@@ -181,5 +268,283 @@ html[data-theme="domina"] {
 
   .auth-card {
     box-shadow: 0 24px 70px -42px oklch(0.235 0.065 262 / 0.45);
+  }
+}
+
+@layer components {
+  html[data-ui='nova'] .domina-app-shell {
+    position: relative;
+    isolation: isolate;
+  }
+
+  html[data-ui='nova'] .domina-app-shell::before {
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    content: '';
+    opacity: 0.48;
+    background-image:
+      linear-gradient(oklch(0.57 0.235 264 / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, oklch(0.57 0.235 264 / 0.035) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: linear-gradient(to bottom, black, transparent 78%);
+  }
+
+  html[data-ui='nova'] .domina-header {
+    border-color: oklch(0.7 0.05 260 / 0.16);
+  }
+
+  html[data-ui='nova'] .domina-main {
+    scroll-behavior: smooth;
+    background:
+      radial-gradient(
+        circle at 76% 2%,
+        oklch(0.57 0.235 264 / 0.055),
+        transparent 23rem
+      ),
+      transparent;
+  }
+
+  html[data-ui='nova'] .domina-mobile-nav {
+    display: flex;
+  }
+
+  html[data-ui='nova'] .domina-page > * {
+    animation: domina-nova-enter 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html[data-ui='nova'] .domina-page h1,
+  html[data-ui='nova'] .domina-page h2,
+  html[data-ui='nova'] .domina-page h3 {
+    font-family: var(--font-display), var(--font-sans), sans-serif;
+    letter-spacing: -0.025em;
+  }
+
+  html[data-ui='nova'] .domina-page h1 {
+    text-wrap: balance;
+  }
+
+  html[data-ui='nova'] .dashboard-hero > p:last-child {
+    color: oklch(0.82 0.025 258);
+  }
+
+  html[data-ui='nova'] .dashboard-metrics > :first-child {
+    background:
+      linear-gradient(145deg, oklch(0.57 0.235 264 / 0.12), transparent 48%),
+      var(--card);
+  }
+
+  html[data-ui='nova'] [data-slot='card'] {
+    border: 1px solid color-mix(in oklch, var(--border), white 9%);
+    background:
+      linear-gradient(145deg, oklch(1 0 0 / 0.055), transparent 42%),
+      var(--card);
+    box-shadow:
+      0 1px 0 oklch(1 0 0 / 0.08) inset,
+      0 20px 55px -38px var(--nova-shadow);
+    backdrop-filter: blur(16px);
+  }
+
+  html[data-ui='nova'] [data-slot='card']:where(a, button),
+  html[data-ui='nova'] a[data-slot='card'] {
+    transition:
+      transform 180ms ease,
+      box-shadow 180ms ease,
+      border-color 180ms ease;
+  }
+
+  html[data-ui='nova'] [data-slot='card']:where(a, button):hover,
+  html[data-ui='nova'] a[data-slot='card']:hover {
+    transform: translateY(-2px);
+    border-color: oklch(0.57 0.235 264 / 0.3);
+    box-shadow: 0 24px 65px -36px var(--nova-shadow);
+  }
+
+  html[data-ui='nova'] [data-slot='button'] {
+    min-height: 2.5rem;
+    border-radius: 0.75rem;
+    transition:
+      transform 160ms ease,
+      box-shadow 160ms ease,
+      background-color 160ms ease,
+      border-color 160ms ease;
+  }
+
+  html[data-ui='nova'] [data-slot='button']:not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+
+  html[data-ui='nova'] [data-slot='button']:not(:disabled):active {
+    transform: translateY(0) scale(0.985);
+  }
+
+  html[data-ui='nova'] [data-slot='input'],
+  html[data-ui='nova'] [data-slot='textarea'],
+  html[data-ui='nova'] [data-slot='select-trigger'] {
+    min-height: 2.65rem;
+    border-radius: 0.8rem;
+    background-color: color-mix(in oklch, var(--card-2), transparent 18%);
+    box-shadow: 0 1px 0 oklch(1 0 0 / 0.05) inset;
+  }
+
+  html[data-ui='nova'] [data-slot='dialog-content'],
+  html[data-ui='nova'] [data-slot='popover-content'],
+  html[data-ui='nova'] [data-slot='dropdown-menu-content'],
+  html[data-ui='nova'] [data-slot='sheet-content'] {
+    border-color: oklch(0.75 0.04 260 / 0.14);
+    box-shadow: 0 32px 90px -38px var(--nova-shadow);
+    backdrop-filter: blur(24px);
+  }
+
+  html[data-ui='nova'] [data-slot='table-container'] {
+    overflow: auto;
+    border-radius: 1rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    box-shadow: 0 20px 55px -42px var(--nova-shadow);
+  }
+
+  html[data-ui='nova'] [data-slot='table-header'] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: color-mix(in oklch, var(--card), var(--background) 18%);
+    backdrop-filter: blur(16px);
+  }
+
+  html[data-ui='nova'] [data-slot='table-row'] {
+    transition: background-color 140ms ease;
+  }
+
+  html[data-ui='nova'] .domina-sidebar[data-collapsed='true'] .sidebar-label,
+  html[data-ui='nova']
+    .domina-sidebar[data-collapsed='true']
+    .sidebar-account-strip,
+  html[data-ui='nova']
+    .domina-sidebar[data-collapsed='true']
+    .sidebar-user-copy {
+    display: none;
+  }
+
+  html[data-ui='nova'] .domina-sidebar[data-collapsed='true'] nav a {
+    justify-content: center;
+    padding-inline: 0.7rem;
+  }
+
+  html[data-ui='nova'] .domina-sidebar[data-collapsed='true'] .sidebar-account {
+    padding-inline: 0.55rem;
+  }
+
+  html[data-ui='nova'] .auth-shell {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background:
+      radial-gradient(
+        circle at 18% 18%,
+        oklch(0.57 0.235 264 / 0.24),
+        transparent 28rem
+      ),
+      radial-gradient(
+        circle at 88% 82%,
+        oklch(0.76 0.145 82 / 0.16),
+        transparent 25rem
+      ),
+      linear-gradient(145deg, oklch(0.105 0.055 263), oklch(0.18 0.075 263));
+  }
+
+  html[data-ui='nova'] .auth-shell::before,
+  html[data-ui='nova'] .auth-shell::after {
+    position: absolute;
+    z-index: -1;
+    border-radius: 999px;
+    content: '';
+    filter: blur(2px);
+    transform: perspective(800px) rotateX(62deg) rotateZ(-18deg);
+  }
+
+  html[data-ui='nova'] .auth-shell::before {
+    width: min(42rem, 78vw);
+    height: min(42rem, 78vw);
+    left: -16rem;
+    bottom: -24rem;
+    border: 1px solid oklch(0.68 0.19 264 / 0.35);
+    box-shadow:
+      0 0 0 4rem oklch(0.57 0.235 264 / 0.035),
+      0 0 0 8rem oklch(0.57 0.235 264 / 0.025);
+  }
+
+  html[data-ui='nova'] .auth-shell::after {
+    width: 22rem;
+    height: 22rem;
+    right: -9rem;
+    top: -10rem;
+    border: 1px solid oklch(0.8 0.14 82 / 0.28);
+    box-shadow: 0 0 70px oklch(0.76 0.145 82 / 0.14);
+  }
+
+  html[data-ui='nova'] .auth-card {
+    position: relative;
+    border-color: oklch(1 0 0 / 0.12);
+    border-radius: 1.5rem;
+    background: oklch(0.17 0.055 263 / 0.78);
+    color: oklch(0.97 0.008 260);
+    box-shadow:
+      0 1px 0 oklch(1 0 0 / 0.12) inset,
+      0 40px 110px -45px oklch(0.04 0.05 263 / 0.9),
+      0 0 80px -48px oklch(0.62 0.22 264 / 0.75);
+    backdrop-filter: blur(26px);
+  }
+
+  html[data-ui='nova'] .auth-card :is([data-slot='card-title'], label) {
+    color: oklch(0.97 0.008 260);
+  }
+
+  html[data-ui='nova'] .auth-card :is([data-slot='card-description'], p) {
+    color: oklch(0.75 0.025 260);
+  }
+
+  html[data-ui='nova'] .auth-card input {
+    border-color: oklch(1 0 0 / 0.12);
+    background: oklch(1 0 0 / 0.07);
+    color: white;
+  }
+
+  html[data-ui='nova'][data-mode='dark'] .auth-card .brand-lockup-logo {
+    filter: brightness(0) invert(1)
+      drop-shadow(0 10px 24px oklch(0.04 0.05 263 / 0.42));
+  }
+}
+
+@media (min-width: 64rem) {
+  html[data-ui='nova'] .domina-mobile-nav {
+    display: none;
+  }
+
+  html[data-ui='nova'] .dashboard-metrics > * {
+    grid-column: span 3 / span 3;
+  }
+}
+
+@keyframes domina-nova-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui='nova'] *,
+  html[data-ui='nova'] *::before,
+  html[data-ui='nova'] *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

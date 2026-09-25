@@ -56,6 +56,7 @@ import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { formatBirthday } from '@/lib/contacts/birthday';
 
 const PAGE_SIZE = 25;
 
@@ -222,7 +223,15 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, selectedStateCode, selectedCity, tagsMap]);
+  }, [
+    supabase,
+    page,
+    search,
+    selectedTagIds,
+    selectedStateCode,
+    selectedCity,
+    tagsMap,
+  ]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -321,7 +330,9 @@ export default function ContactsPage() {
     if (error) {
       toast.error('Não foi possível excluir os contatos');
     } else {
-      toast.success(`${ids.length} contato${ids.length === 1 ? '' : 's'} excluído${ids.length === 1 ? '' : 's'}`);
+      toast.success(
+        `${ids.length} contato${ids.length === 1 ? '' : 's'} excluído${ids.length === 1 ? '' : 's'}`
+      );
       setSelected(new Set());
       fetchContacts();
     }
@@ -378,13 +389,15 @@ export default function ContactsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="nova:space-y-5 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-[linear-gradient(120deg,var(--card),color-mix(in_oklch,var(--primary)_5%,var(--card)))] nova:p-5 nova:shadow-[var(--nova-shadow-sm)] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Contatos</h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Gerencie sua lista de contatos. {totalCount > 0 && `${totalCount} contato${totalCount === 1 ? '' : 's'} no total.`}
+          <h1 className="text-foreground text-2xl font-bold">Contatos</h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Gerencie sua lista de contatos.{' '}
+            {totalCount > 0 &&
+              `${totalCount} contato${totalCount === 1 ? '' : 's'} no total.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -421,10 +434,10 @@ export default function ContactsPage() {
       </div>
 
       {/* Search + tag filter */}
-      <div className="space-y-2">
-        <div className="flex flex-col sm:flex-row gap-2">
+      <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-card/65 nova:p-3 nova:shadow-sm nova:backdrop-blur-xl space-y-2">
+        <div className="flex flex-col gap-2 sm:flex-row">
           <div className="relative w-full max-w-sm">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+            <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
             <Input
               value={search}
               onChange={(e) => {
@@ -434,7 +447,7 @@ export default function ContactsPage() {
                 setPage(0);
               }}
               placeholder="Buscar por nome, telefone ou e-mail..."
-              className="pl-8 bg-card border-border text-foreground placeholder:text-muted-foreground"
+              className="bg-card border-border text-foreground placeholder:text-muted-foreground pl-8"
             />
           </div>
 
@@ -450,27 +463,27 @@ export default function ContactsPage() {
               <Filter className="size-4" />
               Filtrar por etiquetas
               {selectedTagIds.length > 0 && (
-                <span className="ml-1 inline-flex items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground">
+                <span className="bg-primary text-primary-foreground ml-1 inline-flex items-center justify-center rounded-full px-1.5 text-[10px] font-semibold">
                   {selectedTagIds.length}
                 </span>
               )}
             </PopoverTrigger>
             <PopoverContent align="start" className="w-64 p-0">
-              <div className="flex items-center justify-between px-3 py-2 border-b border-border">
-                <span className="text-sm font-medium text-popover-foreground">
+              <div className="border-border flex items-center justify-between border-b px-3 py-2">
+                <span className="text-popover-foreground text-sm font-medium">
                   Filtrar por etiquetas
                 </span>
                 {selectedTagIds.length > 0 && (
                   <button
                     onClick={clearTagFilters}
-                    className="text-xs text-muted-foreground hover:text-foreground"
+                    className="text-muted-foreground hover:text-foreground text-xs"
                   >
                     Limpar tudo
                   </button>
                 )}
               </div>
               {allTags.length === 0 ? (
-                <p className="px-3 py-4 text-sm text-muted-foreground text-center">
+                <p className="text-muted-foreground px-3 py-4 text-center text-sm">
                   Nenhuma etiqueta ainda.
                 </p>
               ) : (
@@ -478,7 +491,7 @@ export default function ContactsPage() {
                   {allTags.map((tag) => (
                     <label
                       key={tag.id}
-                      className="flex items-center gap-2.5 px-3 py-1.5 cursor-pointer hover:bg-muted/50"
+                      className="hover:bg-muted/50 flex cursor-pointer items-center gap-2.5 px-3 py-1.5"
                     >
                       <Checkbox
                         checked={selectedTagIds.includes(tag.id)}
@@ -489,7 +502,7 @@ export default function ContactsPage() {
                         className="size-2.5 shrink-0 rounded-full"
                         style={{ backgroundColor: tag.color }}
                       />
-                      <span className="text-sm text-popover-foreground truncate">
+                      <span className="text-popover-foreground truncate text-sm">
                         {tag.name}
                       </span>
                     </label>
@@ -507,11 +520,13 @@ export default function ContactsPage() {
               setPage(0);
             }}
             aria-label="Filtrar por UF"
-            className="h-8 min-w-24 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-primary"
+            className="border-border bg-card text-foreground focus:border-primary h-8 min-w-24 rounded-lg border px-2.5 text-sm outline-none"
           >
             <option value="">Todas as UFs</option>
             {stateOptions.map((state) => (
-              <option key={state} value={state}>{state}</option>
+              <option key={state} value={state}>
+                {state}
+              </option>
             ))}
           </select>
 
@@ -522,11 +537,13 @@ export default function ContactsPage() {
               setPage(0);
             }}
             aria-label="Filtrar por cidade"
-            className="h-8 min-w-44 max-w-64 rounded-lg border border-border bg-card px-2.5 text-sm text-foreground outline-none focus:border-primary"
+            className="border-border bg-card text-foreground focus:border-primary h-8 max-w-64 min-w-44 rounded-lg border px-2.5 text-sm outline-none"
           >
             <option value="">Todas as cidades</option>
             {cityOptions.map((city) => (
-              <option key={city} value={city}>{city}</option>
+              <option key={city} value={city}>
+                {city}
+              </option>
             ))}
           </select>
         </div>
@@ -559,7 +576,7 @@ export default function ContactsPage() {
             })}
             <button
               onClick={clearTagFilters}
-              className="text-xs text-muted-foreground hover:text-foreground px-1"
+              className="text-muted-foreground hover:text-foreground px-1 text-xs"
             >
               Limpar tudo
             </button>
@@ -569,10 +586,12 @@ export default function ContactsPage() {
 
       {/* Bulk action bar */}
       {selected.size > 0 && (
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/40 px-4 py-2">
-          <p className="text-sm text-foreground">
+        <div className="border-border bg-muted/40 flex items-center justify-between gap-4 rounded-lg border px-4 py-2">
+          <p className="text-foreground text-sm">
             <span className="font-medium">{selected.size}</span>{' '}
-            {selected.size === 1 ? 'contato selecionado' : 'contatos selecionados'}
+            {selected.size === 1
+              ? 'contato selecionado'
+              : 'contatos selecionados'}
           </p>
           <div className="flex items-center gap-2">
             <Button
@@ -598,7 +617,7 @@ export default function ContactsPage() {
       )}
 
       {/* Table */}
-      <div className="rounded-lg border border-border overflow-hidden">
+      <div className="border-border nova:rounded-2xl nova:border-border/70 nova:bg-card/72 nova:shadow-[var(--nova-shadow-sm)] overflow-hidden rounded-lg border">
         <Table>
           <TableHeader>
             <TableRow className="border-border hover:bg-transparent">
@@ -613,31 +632,48 @@ export default function ContactsPage() {
               </TableHead>
               <TableHead className="text-muted-foreground">Nome</TableHead>
               <TableHead className="text-muted-foreground">Telefone</TableHead>
-              <TableHead className="text-muted-foreground hidden md:table-cell">Email</TableHead>
-              <TableHead className="text-muted-foreground hidden lg:table-cell">Empresa</TableHead>
-              <TableHead className="text-muted-foreground hidden xl:table-cell">Cidade</TableHead>
-              <TableHead className="text-muted-foreground hidden lg:table-cell">UF</TableHead>
-              <TableHead className="text-muted-foreground hidden md:table-cell">Etiquetas</TableHead>
-              <TableHead className="text-muted-foreground hidden lg:table-cell">Criado em</TableHead>
+              <TableHead className="text-muted-foreground hidden md:table-cell">
+                Email
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell">
+                Empresa
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden xl:table-cell">
+                Cidade
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell">
+                UF
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden xl:table-cell">
+                Aniversário
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden md:table-cell">
+                Etiquetas
+              </TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell">
+                Criado em
+              </TableHead>
               <TableHead className="text-muted-foreground w-12" />
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={10} className="text-center py-12">
+                <TableCell colSpan={11} className="py-12 text-center">
                   <div className="flex flex-col items-center gap-2">
-                    <Loader2 className="size-6 animate-spin text-primary" />
-                    <p className="text-sm text-muted-foreground">Carregando contatos...</p>
+                    <Loader2 className="text-primary size-6 animate-spin" />
+                    <p className="text-muted-foreground text-sm">
+                      Carregando contatos...
+                    </p>
                   </div>
                 </TableCell>
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={10} className="text-center py-12">
+                <TableCell colSpan={11} className="py-12 text-center">
                   <div className="flex flex-col items-center gap-2">
-                    <Users className="size-8 text-muted-foreground" />
-                    <p className="text-sm text-muted-foreground">
+                    <Users className="text-muted-foreground size-8" />
+                    <p className="text-muted-foreground text-sm">
                       {hasActiveFilters
                         ? 'Nenhum contato corresponde aos filtros.'
                         : 'Nenhum contato ainda.'}
@@ -649,7 +685,7 @@ export default function ContactsPage() {
                         variant="outline"
                         size="sm"
                         onClick={openAddForm}
-                        className="mt-2 border-border text-muted-foreground hover:bg-muted"
+                        className="border-border text-muted-foreground hover:bg-muted mt-2"
                       >
                         <Plus className="size-3.5" />
                         Adicionar primeiro contato
@@ -669,26 +705,43 @@ export default function ContactsPage() {
                     <Checkbox
                       checked={selected.has(contact.id)}
                       onCheckedChange={() => toggleSelect(contact.id)}
-                      aria-label={`Selecionar ${contact.name || contact.phone}`}
+                      aria-label={`Selecionar ${contact.name || contact.phone || 'contato'}`}
                     />
                   </TableCell>
                   <TableCell className="text-foreground font-medium">
-                    {contact.name || <span className="text-muted-foreground italic">Sem nome</span>}
+                    {contact.name || (
+                      <span className="text-muted-foreground italic">
+                        Sem nome
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">
-                    {contact.phone}
+                    {contact.phone || (
+                      <span className="font-sans italic">Não informado</span>
+                    )}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden md:table-cell text-sm">
-                    {contact.email || <span className="text-muted-foreground">-</span>}
+                  <TableCell className="text-muted-foreground hidden text-sm md:table-cell">
+                    {contact.email || (
+                      <span className="text-muted-foreground">-</span>
+                    )}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
-                    {contact.company || <span className="text-muted-foreground">-</span>}
+                  <TableCell className="text-muted-foreground hidden text-sm lg:table-cell">
+                    {contact.company || (
+                      <span className="text-muted-foreground">-</span>
+                    )}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden xl:table-cell text-sm">
-                    {contact.city || <span className="text-muted-foreground">-</span>}
+                  <TableCell className="text-muted-foreground hidden text-sm xl:table-cell">
+                    {contact.city || (
+                      <span className="text-muted-foreground">-</span>
+                    )}
                   </TableCell>
-                  <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
-                    {contact.state_code || <span className="text-muted-foreground">-</span>}
+                  <TableCell className="text-muted-foreground hidden text-sm lg:table-cell">
+                    {contact.state_code || (
+                      <span className="text-muted-foreground">-</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground hidden text-sm xl:table-cell">
+                    {formatBirthday(contact) || '-'}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div className="flex flex-wrap gap-1">
@@ -709,13 +762,13 @@ export default function ContactsPage() {
                         <span className="text-muted-foreground text-xs">-</span>
                       )}
                       {contact.tags && contact.tags.length > 3 && (
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="text-muted-foreground text-[10px]">
                           +{contact.tags.length - 3}
                         </span>
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-xs hidden lg:table-cell">
+                  <TableCell className="text-muted-foreground hidden text-xs lg:table-cell">
                     {new Date(contact.created_at).toLocaleDateString('pt-BR', {
                       month: 'short',
                       day: 'numeric',
@@ -774,9 +827,9 @@ export default function ContactsPage() {
       {/* Pagination */}
       {totalPages > 1 && (
         <div className="flex items-center justify-between">
-          <p className="text-xs text-muted-foreground">
-            Mostrando {page * PAGE_SIZE + 1}-{Math.min((page + 1) * PAGE_SIZE, totalCount)} de{' '}
-            {totalCount}
+          <p className="text-muted-foreground text-xs">
+            Mostrando {page * PAGE_SIZE + 1}-
+            {Math.min((page + 1) * PAGE_SIZE, totalCount)} de {totalCount}
           </p>
           <div className="flex items-center gap-1">
             <Button
@@ -788,7 +841,7 @@ export default function ContactsPage() {
             >
               <ChevronLeft className="size-4" />
             </Button>
-            <span className="text-xs text-muted-foreground px-2">
+            <span className="text-muted-foreground px-2 text-xs">
               Página {page + 1} de {totalPages}
             </span>
             <Button
@@ -851,7 +904,9 @@ export default function ContactsPage() {
       <Dialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
         <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle className="text-popover-foreground">Excluir contato</DialogTitle>
+            <DialogTitle className="text-popover-foreground">
+              Excluir contato
+            </DialogTitle>
             <DialogDescription className="text-muted-foreground">
               Tem certeza de que deseja excluir{' '}
               <span className="text-popover-foreground font-medium">
@@ -885,7 +940,8 @@ export default function ContactsPage() {
         <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-sm">
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">
-              Excluir {selected.size} {selected.size === 1 ? 'contato' : 'contatos'}
+              Excluir {selected.size}{' '}
+              {selected.size === 1 ? 'contato' : 'contatos'}
             </DialogTitle>
             <DialogDescription className="text-muted-foreground">
               Tem certeza de que deseja excluir{' '}

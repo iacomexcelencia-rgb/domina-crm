@@ -10,11 +10,17 @@ export async function POST(request: Request) {
     const ctx = await requireRole('admin');
     const body = await request.json().catch(() => ({}));
     const replace = body?.replace === true;
-    const { data: existing, error: loadError } = await ctx.supabase
+    const connectionId =
+      typeof body?.connection_id === 'string' ? body.connection_id : null;
+    let existingQuery = ctx.supabase
       .from('whatsapp_config')
       .select('*')
-      .eq('account_id', ctx.accountId)
-      .maybeSingle();
+      .eq('account_id', ctx.accountId);
+    existingQuery = connectionId
+      ? existingQuery.eq('id', connectionId)
+      : existingQuery.eq('is_primary', true);
+    const { data: existing, error: loadError } =
+      await existingQuery.maybeSingle();
 
     if (loadError) {
       console.error('[whatsapp/mirror/connect] load failed:', loadError);
@@ -64,10 +70,13 @@ export async function POST(request: Request) {
       ? ctx.supabase
           .from('whatsapp_config')
           .update(values)
+          .eq('id', existingRow.id as string)
           .eq('account_id', ctx.accountId)
       : ctx.supabase.from('whatsapp_config').insert({
           account_id: ctx.accountId,
           user_id: ctx.userId,
+          display_name: 'WhatsApp principal',
+          is_primary: true,
           ...values,
         });
 

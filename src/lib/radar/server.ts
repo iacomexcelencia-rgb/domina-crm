@@ -6,6 +6,7 @@ import type { ChatMessage } from "@/lib/ai/types";
 import { findExistingContact, isUniqueViolation } from "@/lib/contacts/dedupe";
 import { DEFAULT_CURRENCY } from "@/lib/currency";
 import type { AccountContext } from "@/lib/auth/account";
+import { hasMinRole } from "@/lib/auth/roles";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { normalizePhone } from "@/lib/whatsapp/phone-utils";
 import {
@@ -608,7 +609,7 @@ export async function convertProspect(
       stage_id: dealTarget.stageId,
       contact_id: contactId,
       title: `${prospect.business_name} - Radar`,
-      value: Number(input.value) || 0,
+      value: 0,
       currency: asString(input.currency) || DEFAULT_CURRENCY,
       notes: [
         "Convertido pelo DOMINA Radar.",
@@ -622,6 +623,25 @@ export async function convertProspect(
     .select("id")
     .single();
   if (dealError) throw dealError;
+
+  const requestedValue = Number(input.value) || 0;
+  if (hasMinRole(ctx.role, "admin")) {
+    const { error: financialError } = await ctx.supabase
+      .from("deal_financials")
+      .upsert(
+        {
+          deal_id: deal.id,
+          account_id: ctx.accountId,
+          value: requestedValue,
+          currency: asString(input.currency) || DEFAULT_CURRENCY,
+        },
+        { onConflict: "deal_id" },
+      );
+    if (financialError) {
+      await ctx.supabase.from("deals").delete().eq("id", deal.id);
+      throw financialError;
+    }
+  }
 
   const convertedAt = new Date().toISOString();
   const { data: updated, error: updateError } = await ctx.supabase

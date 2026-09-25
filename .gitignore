@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+/playwright-report
+/test-results
 
 # next.js
 /.next/
@@ -35,6 +37,8 @@ yarn-error.log*
 .mirror-worker*.log
 .mirror-sessions/
 .local-imports/
+.codex-deploy/
+leads_evento_*.csv
 .superpowers/
 
 # env files (can opt-in for committing if needed)

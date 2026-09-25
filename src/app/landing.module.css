@@ -1370,11 +1370,13 @@
 
 .pricingHeader {
   max-width: 720px;
+  margin: 0 auto;
+  text-align: center;
 }
 
 .pricingHeader h2 {
   max-width: 680px;
-  margin: 12px 0 0;
+  margin: 12px auto 0;
   color: var(--landing-navy);
   font-size: clamp(34px, 4vw, 52px);
   line-height: 1.08;
@@ -1382,7 +1384,7 @@
 
 .pricingHeader > p:last-child {
   max-width: 620px;
-  margin: 20px 0 0;
+  margin: 20px auto 0;
   color: var(--landing-muted);
   font-size: 15px;
   line-height: 1.75;
@@ -1390,8 +1392,9 @@
 
 .pricingPlans {
   display: grid;
-  margin-top: 58px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(100%, 620px);
+  margin: 58px auto 0;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
   gap: 22px;
 }

@@ -19,6 +19,11 @@ import {
 } from '@/lib/billing/status';
 import { DEFAULT_CURRENCY } from '@/lib/currency';
 import {
+  DEFAULT_UI_EXPERIENCE,
+  isUiExperience,
+  type UiExperience,
+} from '@/lib/themes';
+import {
   canEditSettings as canEditSettingsFor,
   canManageMembers as canManageMembersFor,
   canSendMessages as canSendMessagesFor,
@@ -38,6 +43,7 @@ interface Profile {
    * #134 — but the column survives for future beta gates.
    */
   beta_features: string[];
+  ui_experience: UiExperience;
   account_id: string | null;
   account_role: AccountRole | null;
 }
@@ -55,6 +61,7 @@ interface AccountSummary extends BillingAccount {
   billing_cycle_started_at: string | null;
   billing_cycle_ends_at: string | null;
   max_members: number;
+  max_whatsapp_connections: number;
   essential_billing_enabled: boolean;
   radar_credits_enabled: boolean;
   lead_intake_enabled: boolean;
@@ -85,6 +92,8 @@ interface AuthContextValue {
    *  the settings form so header/sidebar reflect the change without a
    *  full page reload. */
   refreshProfile: () => Promise<void>;
+  /** Persist the user's visual experience without changing account data. */
+  updateUiExperience: (next: UiExperience) => Promise<boolean>;
 
   // ----------------------------------------------------------
   // Account-scoped context (added by the account-sharing series)
@@ -146,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // a profile for. This prevents redundant re-fetches and toggling
   // profileLoading back to true on window focus events/token refresh.
   const lastFetchedUserIdRef = useRef<string | null>(null);
+  const lastAccountRefreshAtRef = useRef(0);
 
   // Shared across init, auth-state-change listener, and the exposed
   // refreshProfile() callback. Reads the current session's user id and
@@ -155,13 +165,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true);
     lastFetchedUserIdRef.current = userId;
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('profiles')
         .select(
-          'id, full_name, email, avatar_url, role, beta_features, account_id, account_role'
+          'id, full_name, email, avatar_url, role, beta_features, ui_experience, account_id, account_role'
         )
         .eq('user_id', userId)
         .maybeSingle();
+
+      // Keep authentication usable during a staged rollout where the app
+      // reaches an environment before the additive preference migration.
+      // Nova stays classic and its selector can remain feature-flagged off;
+      // once the column exists the primary query becomes authoritative.
+      if (error?.code === '42703') {
+        const fallback = await supabase
+          .from('profiles')
+          .select(
+            'id, full_name, email, avatar_url, role, beta_features, account_id, account_role'
+          )
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        data = fallback.data
+          ? {
+              ...fallback.data,
+              ui_experience: DEFAULT_UI_EXPERIENCE,
+            }
+          : null;
+        error = fallback.error;
+      }
 
       if (error) {
         console.error('[AuthProvider] fetchProfile error:', {
@@ -193,7 +225,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // default_currency added in migration 021; narrowed to the
             // USD fallback below for older schemas where it reads null.
             .select(
-              'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
+              'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, max_whatsapp_connections, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
             )
             .eq('id', data.account_id)
             .maybeSingle();
@@ -236,6 +268,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 account.billing_cycle_started_at ?? null,
               billing_cycle_ends_at: account.billing_cycle_ends_at ?? null,
               max_members: account.max_members ?? 3,
+              max_whatsapp_connections: account.max_whatsapp_connections ?? 1,
               essential_billing_enabled:
                 account.essential_billing_enabled === true,
               radar_credits_enabled: account.radar_credits_enabled === true,
@@ -283,6 +316,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // (older deployments running 011 lazily) — `null` reads as no
           // opt-ins, which is the safe default for any future beta gate.
           beta_features: data.beta_features ?? [],
+          ui_experience: isUiExperience(data.ui_experience)
+            ? data.ui_experience
+            : DEFAULT_UI_EXPERIENCE,
           account_id: data.account_id ?? null,
           account_role: accountRole,
         });
@@ -377,6 +413,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [fetchProfile]);
 
+  // Billing and account limits can be changed by a platform admin while the
+  // customer keeps the app open. Refresh the account whenever the tab becomes
+  // active again so a manual payment approval does not remain blocked behind
+  // stale client state. A short throttle avoids duplicate focus/visibility
+  // events triggering the same request twice.
+  useEffect(() => {
+    const refreshVisibleAccount = () => {
+      if (!user?.id || document.visibilityState !== 'visible') return;
+
+      const now = Date.now();
+      if (now - lastAccountRefreshAtRef.current < 5_000) return;
+      lastAccountRefreshAtRef.current = now;
+      void fetchProfile(user.id);
+    };
+
+    window.addEventListener('focus', refreshVisibleAccount);
+    document.addEventListener('visibilitychange', refreshVisibleAccount);
+
+    return () => {
+      window.removeEventListener('focus', refreshVisibleAccount);
+      document.removeEventListener('visibilitychange', refreshVisibleAccount);
+    };
+  }, [fetchProfile, user?.id]);
+
   const signOut = useCallback(async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
@@ -391,6 +451,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!user?.id) return;
     await fetchProfile(user.id);
   }, [user?.id, fetchProfile]);
+
+  const updateUiExperience = useCallback(
+    async (next: UiExperience) => {
+      if (!user?.id || !profile) return false;
+
+      const previous = profile.ui_experience;
+      setProfile((current) =>
+        current ? { ...current, ui_experience: next } : current
+      );
+
+      const supabase = createClient();
+      const { error } = await supabase
+        .from('profiles')
+        .update({ ui_experience: next })
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.error('[AuthProvider] updateUiExperience error:', {
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+          code: error.code,
+        });
+        setProfile((current) =>
+          current ? { ...current, ui_experience: previous } : current
+        );
+        return false;
+      }
+
+      return true;
+    },
+    [profile, user?.id]
+  );
 
   // Derive the role booleans once per profile change rather than on
   // every consumer render. Cheap regardless, but the memo also gives
@@ -420,6 +513,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileLoading,
         signOut,
         refreshProfile,
+        updateUiExperience,
         account,
         defaultCurrency: account?.default_currency ?? DEFAULT_CURRENCY,
         isPlatformAdmin,
@@ -451,6 +545,7 @@ export function useAuth(): AuthContextValue {
         window.location.href = '/login';
       },
       refreshProfile: async () => {},
+      updateUiExperience: async () => false,
       account: null,
       isPlatformAdmin: false,
       defaultCurrency: DEFAULT_CURRENCY,

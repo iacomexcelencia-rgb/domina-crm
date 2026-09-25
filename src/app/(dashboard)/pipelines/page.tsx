@@ -1,31 +1,31 @@
-"use client";
+'use client';
 
-import { useState, useEffect, useRef, useCallback } from "react";
-import { createClient } from "@/lib/supabase/client";
-import type { Pipeline, PipelineStage, Deal, Contact, Tag } from "@/types";
-import { PipelineBoard } from "@/components/pipelines/pipeline-board";
-import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
-import { DealForm } from "@/components/pipelines/deal-form";
-import { PipelineAnalytics } from "@/components/pipelines/pipeline-analytics";
-import { OutcomeCriteriaManager } from "@/components/pipelines/outcome-criteria-manager";
-import { LeadQualityReportDialog } from "@/components/pipelines/lead-quality-report-dialog";
-import { Button } from "@/components/ui/button";
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import type { Pipeline, PipelineStage, Deal, Contact, Tag } from '@/types';
+import { PipelineBoard } from '@/components/pipelines/pipeline-board';
+import { PipelineSettings } from '@/components/pipelines/pipeline-settings';
+import { DealForm } from '@/components/pipelines/deal-form';
+import { PipelineAnalytics } from '@/components/pipelines/pipeline-analytics';
+import { OutcomeCriteriaManager } from '@/components/pipelines/outcome-criteria-manager';
+import { LeadQualityReportDialog } from '@/components/pipelines/lead-quality-report-dialog';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from "@/components/ui/dialog";
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   BarChart3,
   ClipboardList,
@@ -33,12 +33,13 @@ import {
   Plus,
   ChevronDown,
   Settings,
-} from "lucide-react";
-import { toast } from "sonner";
-import { useCan } from "@/hooks/use-can";
-import { useAuth } from "@/hooks/use-auth";
-import { GatedButton } from "@/components/ui/gated-button";
-import { fetchPagedRows } from "@/lib/supabase/fetch-paged";
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { useCan } from '@/hooks/use-can';
+import { useAuth } from '@/hooks/use-auth';
+import { GatedButton } from '@/components/ui/gated-button';
+import { fetchPagedRows } from '@/lib/supabase/fetch-paged';
+import { extractDealFinancial } from '@/lib/deals/financials';
 
 // Pipeline creation is admin-class (settings-tier write under
 // the new RLS); deal creation is operational and only requires
@@ -47,25 +48,25 @@ import { fetchPagedRows } from "@/lib/supabase/fetch-paged";
 
 // Spec-defined seed — name and color per the product spec.
 const SPEC_DEFAULT_STAGES = [
-  { name: "Novo lead", color: "#3b82f6", position: 0 }, // blue
-  { name: "Qualificado", color: "#eab308", position: 1 }, // yellow
-  { name: "Proposta enviada", color: "#f97316", position: 2 }, // orange
-  { name: "Negociação", color: "#8b5cf6", position: 3 }, // purple
-  { name: "Ganho", color: "#22c55e", position: 4 }, // green
-  { name: "Desqualificados", color: "#ef4444", position: 5 }, // red
+  { name: 'Novo lead', color: '#3b82f6', position: 0 }, // blue
+  { name: 'Qualificado', color: '#eab308', position: 1 }, // yellow
+  { name: 'Proposta enviada', color: '#f97316', position: 2 }, // orange
+  { name: 'Negociação', color: '#8b5cf6', position: 3 }, // purple
+  { name: 'Ganho', color: '#22c55e', position: 4 }, // green
+  { name: 'Desqualificados', color: '#ef4444', position: 5 }, // red
 ];
 
 const LEGACY_PIPELINE_NAME_PT: Record<string, string> = {
-  "Sales Pipeline": "Funil de vendas",
+  'Sales Pipeline': 'Funil de vendas',
 };
 
 const LEGACY_STAGE_NAME_PT: Record<string, string> = {
-  "New Lead": "Novo lead",
-  Qualified: "Qualificado",
-  "Proposal Sent": "Proposta enviada",
-  Negotiation: "Negociação",
-  Won: "Ganho",
-  Lost: "Desqualificados",
+  'New Lead': 'Novo lead',
+  Qualified: 'Qualificado',
+  'Proposal Sent': 'Proposta enviada',
+  Negotiation: 'Negociação',
+  Won: 'Ganho',
+  Lost: 'Desqualificados',
 };
 
 function localizePipelineName<T extends { name: string }>(item: T): T {
@@ -78,19 +79,19 @@ function localizeStageName<T extends { name: string }>(item: T): T {
 
 export default function PipelinesPage() {
   const supabase = createClient();
-  const canEditSettings = useCan("edit-settings");
-  const canCreateDeals = useCan("send-messages");
+  const canEditSettings = useCan('edit-settings');
+  const canCreateDeals = useCan('send-messages');
   const { accountId } = useAuth();
 
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
-  const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
+  const [selectedPipelineId, setSelectedPipelineId] = useState<string>('');
   const [stages, setStages] = useState<PipelineStage[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Dialog / sheet state
   const [newPipelineOpen, setNewPipelineOpen] = useState(false);
-  const [newPipelineName, setNewPipelineName] = useState("");
+  const [newPipelineName, setNewPipelineName] = useState('');
   const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [criteriaOpen, setCriteriaOpen] = useState(false);
@@ -100,18 +101,18 @@ export default function PipelinesPage() {
   // the per-column "+" trigger the same Sheet.
   const [dealFormOpen, setDealFormOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
-  const [defaultStageId, setDefaultStageId] = useState<string>("");
+  const [defaultStageId, setDefaultStageId] = useState<string>('');
 
   // Guard against double-seeding (React StrictMode double-effect in dev).
   const seedAttempted = useRef(false);
 
   const loadPipelines = useCallback(async () => {
     const { data, error } = await supabase
-      .from("pipelines")
-      .select("*")
-      .order("created_at");
+      .from('pipelines')
+      .select('*')
+      .order('created_at');
     if (error) {
-      console.error("Falha ao carregar funis:", error.message);
+      console.error('Falha ao carregar funis:', error.message);
       return [];
     }
     return (data ?? []).map(localizePipelineName);
@@ -120,27 +121,27 @@ export default function PipelinesPage() {
   const loadStages = useCallback(
     async (pipelineId: string) => {
       const { data } = await supabase
-        .from("pipeline_stages")
-        .select("*")
-        .eq("pipeline_id", pipelineId)
-        .order("position");
+        .from('pipeline_stages')
+        .select('*')
+        .eq('pipeline_id', pipelineId)
+        .order('position');
       return (data ?? []).map(localizeStageName);
     },
-    [supabase],
+    [supabase]
   );
 
   const loadDeals = useCallback(
     async (pipelineId: string) => {
       const data = await fetchPagedRows((from, to) =>
         supabase
-          .from("deals")
+          .from('deals')
           .select(
-            "*, contact:contacts(*, contact_tags(tags(*))), assignee:profiles!deals_assigned_to_fkey(*)",
+            '*, financial:deal_financials(value, currency), contact:contacts(*, contact_tags(tags(*))), assignee:profiles!deals_assigned_to_fkey(*)'
           )
-          .eq("pipeline_id", pipelineId)
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false })
-          .range(from, to),
+          .eq('pipeline_id', pipelineId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to)
       );
 
       return data.map((row) => {
@@ -149,10 +150,16 @@ export default function PipelinesPage() {
             contact_tags?: Array<{ tags: Tag | null }>;
           };
         };
-        if (!raw.contact) return raw;
+        const financial = extractDealFinancial(raw.financial);
+        const hydrated = {
+          ...raw,
+          value: canEditSettings ? Number(financial?.value ?? 0) : 0,
+          currency: financial?.currency ?? raw.currency,
+        };
+        if (!raw.contact) return hydrated;
         const { contact_tags, ...contact } = raw.contact;
         return {
-          ...raw,
+          ...hydrated,
           contact: {
             ...contact,
             tags: (contact_tags ?? [])
@@ -162,39 +169,44 @@ export default function PipelinesPage() {
         };
       });
     },
-    [supabase],
+    [supabase, canEditSettings]
   );
 
-  const seedDefaultPipeline = useCallback(async (): Promise<Pipeline | null> => {
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user;
-    if (!user) return null;
-    // pipelines.account_id is NOT NULL post-017 with no DB default.
-    if (!accountId) return null;
+  const seedDefaultPipeline =
+    useCallback(async (): Promise<Pipeline | null> => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const user = session?.user;
+      if (!user) return null;
+      // pipelines.account_id is NOT NULL post-017 with no DB default.
+      if (!accountId) return null;
 
-    const { data: pipeline, error } = await supabase
-      .from("pipelines")
-      .insert({ user_id: user.id, account_id: accountId, name: "Funil de vendas" })
-      .select()
-      .single();
+      const { data: pipeline, error } = await supabase
+        .from('pipelines')
+        .insert({
+          user_id: user.id,
+          account_id: accountId,
+          name: 'Funil de vendas',
+        })
+        .select()
+        .single();
 
-    if (error || !pipeline) {
-      console.error("Falha ao criar funil padrão:", error?.message);
-      return null;
-    }
+      if (error || !pipeline) {
+        console.error('Falha ao criar funil padrão:', error?.message);
+        return null;
+      }
 
-    const stagesPayload = SPEC_DEFAULT_STAGES.map((s) => ({
-      pipeline_id: pipeline.id,
-      name: s.name,
-      color: s.color,
-      position: s.position,
-    }));
-    await supabase.from("pipeline_stages").insert(stagesPayload);
+      const stagesPayload = SPEC_DEFAULT_STAGES.map((s) => ({
+        pipeline_id: pipeline.id,
+        name: s.name,
+        color: s.color,
+        position: s.position,
+      }));
+      await supabase.from('pipeline_stages').insert(stagesPayload);
 
-    return pipeline as Pipeline;
-  }, [supabase, accountId]);
+      return pipeline as Pipeline;
+    }, [supabase, accountId]);
 
   // Initial load + seed-if-empty
   useEffect(() => {
@@ -213,10 +225,10 @@ export default function PipelinesPage() {
       setPipelines(list);
       if (list.length > 0) {
         setSelectedPipelineId((prev) =>
-          prev && list.some((p) => p.id === prev) ? prev : list[0].id,
+          prev && list.some((p) => p.id === prev) ? prev : list[0].id
         );
       } else {
-        setSelectedPipelineId("");
+        setSelectedPipelineId('');
       }
       setLoading(false);
     })();
@@ -254,7 +266,7 @@ export default function PipelinesPage() {
   const refreshPipelines = useCallback(async () => {
     const list = await loadPipelines();
     setPipelines(list);
-    if (list.length === 0) setSelectedPipelineId("");
+    if (list.length === 0) setSelectedPipelineId('');
     else if (!list.some((p) => p.id === selectedPipelineId))
       setSelectedPipelineId(list[0].id);
   }, [loadPipelines, selectedPipelineId]);
@@ -273,27 +285,27 @@ export default function PipelinesPage() {
     async (dealId: string, newStageId: string) => {
       // Optimistic update — board already animated; just persist.
       setDeals((prev) =>
-        prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId } : d)),
+        prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId } : d))
       );
       const { error } = await supabase
-        .from("deals")
+        .from('deals')
         .update({ stage_id: newStageId })
-        .eq("id", dealId);
+        .eq('id', dealId);
       if (error) {
-        toast.error("Não foi possível mover o negócio");
+        toast.error('Não foi possível mover o negócio');
         refreshDeals();
       }
     },
-    [supabase, refreshDeals],
+    [supabase, refreshDeals]
   );
 
   const handleAddDeal = useCallback(
     (stageId?: string) => {
       setEditingDeal(null);
-      setDefaultStageId(stageId ?? stages[0]?.id ?? "");
+      setDefaultStageId(stageId ?? stages[0]?.id ?? '');
       setDealFormOpen(true);
     },
-    [stages],
+    [stages]
   );
 
   const handleEditDeal = useCallback((deal: Deal) => {
@@ -317,19 +329,19 @@ export default function PipelinesPage() {
     }
     // pipelines.account_id is NOT NULL post-017 with no DB default.
     if (!accountId) {
-      toast.error("Seu perfil não está vinculado a uma conta.");
+      toast.error('Seu perfil não está vinculado a uma conta.');
       setCreating(false);
       return;
     }
 
     const { data: pipeline, error } = await supabase
-      .from("pipelines")
+      .from('pipelines')
       .insert({ user_id: user.id, account_id: accountId, name })
       .select()
       .single();
 
     if (error || !pipeline) {
-      toast.error("Não foi possível criar o funil");
+      toast.error('Não foi possível criar o funil');
       setCreating(false);
       return;
     }
@@ -340,14 +352,14 @@ export default function PipelinesPage() {
       color: s.color,
       position: s.position,
     }));
-    await supabase.from("pipeline_stages").insert(stagesPayload);
+    await supabase.from('pipeline_stages').insert(stagesPayload);
 
-    setNewPipelineName("");
+    setNewPipelineName('');
     setNewPipelineOpen(false);
     setSelectedPipelineId(pipeline.id);
     await refreshPipelines();
     setCreating(false);
-    toast.success("Funil criado");
+    toast.success('Funil criado');
   }
 
   const selectedPipeline = pipelines.find((p) => p.id === selectedPipelineId);
@@ -356,12 +368,15 @@ export default function PipelinesPage() {
     return (
       <div className="space-y-6">
         <div className="flex items-center justify-between">
-          <div className="h-8 w-48 animate-pulse rounded bg-muted" />
-          <div className="h-9 w-28 animate-pulse rounded-lg bg-muted" />
+          <div className="bg-muted h-8 w-48 animate-pulse rounded" />
+          <div className="bg-muted h-9 w-28 animate-pulse rounded-lg" />
         </div>
         <div className="flex gap-3">
           {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-96 w-72 animate-pulse rounded-xl bg-muted/50" />
+            <div
+              key={i}
+              className="bg-muted/50 h-96 w-72 animate-pulse rounded-xl"
+            />
           ))}
         </div>
       </div>
@@ -369,24 +384,22 @@ export default function PipelinesPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="nova:space-y-5 space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-card/65 nova:p-3 nova:shadow-[var(--nova-shadow-sm)] nova:backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {/* Pipeline selector dropdown */}
           <DropdownMenu>
-            <DropdownMenuTrigger
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors data-[popup-open]:bg-muted"
-            >
-              <GitBranch className="h-4 w-4 text-primary" />
+            <DropdownMenuTrigger className="border-border bg-card text-foreground hover:bg-muted data-[popup-open]:bg-muted inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors">
+              <GitBranch className="text-primary h-4 w-4" />
               <span className="font-semibold">
-                {selectedPipeline?.name ?? "Selecionar funil"}
+                {selectedPipeline?.name ?? 'Selecionar funil'}
               </span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+              <ChevronDown className="text-muted-foreground h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              className="w-64 border-border bg-popover text-popover-foreground"
+              className="border-border bg-popover text-popover-foreground w-64"
             >
               {pipelines.length === 0 && (
                 <DropdownMenuItem disabled className="text-muted-foreground">
@@ -399,8 +412,8 @@ export default function PipelinesPage() {
                   onClick={() => setSelectedPipelineId(p.id)}
                   className={
                     p.id === selectedPipelineId
-                      ? "text-primary"
-                      : "text-popover-foreground"
+                      ? 'text-primary'
+                      : 'text-popover-foreground'
                   }
                 >
                   <GitBranch className="mr-2 h-3.5 w-3.5" />
@@ -466,19 +479,19 @@ export default function PipelinesPage() {
 
       {/* Board */}
       {pipelines.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border py-20">
-          <GitBranch className="h-12 w-12 text-muted-foreground" />
-          <h3 className="mt-4 text-lg font-medium text-foreground">
+        <div className="border-border flex flex-col items-center justify-center rounded-xl border border-dashed py-20">
+          <GitBranch className="text-muted-foreground h-12 w-12" />
+          <h3 className="text-foreground mt-4 text-lg font-medium">
             Nenhum funil ainda
           </h3>
-          <p className="mt-2 text-sm text-muted-foreground">
+          <p className="text-muted-foreground mt-2 text-sm">
             Crie um funil para começar a acompanhar negócios
           </p>
           <GatedButton
             canAct={canEditSettings}
             gateReason="criar funis"
             onClick={() => setNewPipelineOpen(true)}
-            className="mt-4 bg-primary text-primary-foreground hover:bg-primary/90"
+            className="bg-primary text-primary-foreground hover:bg-primary/90 mt-4"
           >
             <Plus className="mr-1 h-4 w-4" />
             Criar funil
@@ -499,9 +512,11 @@ export default function PipelinesPage() {
 
       {/* New Pipeline Dialog */}
       <Dialog open={newPipelineOpen} onOpenChange={setNewPipelineOpen}>
-        <DialogContent className="sm:max-w-sm bg-popover border-border">
+        <DialogContent className="bg-popover border-border sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle className="text-popover-foreground">Novo funil</DialogTitle>
+            <DialogTitle className="text-popover-foreground">
+              Novo funil
+            </DialogTitle>
           </DialogHeader>
           <div className="py-2">
             <Label className="text-muted-foreground">Nome do funil</Label>
@@ -509,13 +524,14 @@ export default function PipelinesPage() {
               value={newPipelineName}
               onChange={(e) => setNewPipelineName(e.target.value)}
               placeholder="Ex.: Vendas corporativas"
-              className="mt-2 bg-muted border-border text-foreground"
+              className="bg-muted border-border text-foreground mt-2"
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleCreatePipeline();
+                if (e.key === 'Enter') handleCreatePipeline();
               }}
             />
-            <p className="mt-2 text-xs text-muted-foreground">
-              As etapas padrão (Novo lead → Ganho) serão criadas automaticamente.
+            <p className="text-muted-foreground mt-2 text-xs">
+              As etapas padrão (Novo lead → Ganho) serão criadas
+              automaticamente.
             </p>
           </div>
           <DialogFooter className="bg-popover/50 border-border">
@@ -531,7 +547,7 @@ export default function PipelinesPage() {
               disabled={creating || !newPipelineName.trim()}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              {creating ? "Criando..." : "Criar funil"}
+              {creating ? 'Criando...' : 'Criar funil'}
             </Button>
           </DialogFooter>
         </DialogContent>

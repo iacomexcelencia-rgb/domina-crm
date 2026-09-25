@@ -37,9 +37,9 @@ export function PreviewModuleComingSoon({
           <div className="flex items-start gap-3">
             <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <p className="text-sm text-muted-foreground">
-              A Fábrica de Mentores já pode usar Painel, Conversas, Contatos,
-              Radar, Funis, Assinatura e Configurações normalmente. Recursos
-              de disparo, automação e IA entram depois com acompanhamento.
+              Sua equipe já pode usar Painel, Conversas, Contatos, Radar,
+              Funis, Assinatura e Configurações normalmente. Recursos de
+              disparo, automação e IA entram depois com acompanhamento.
             </p>
           </div>
         </div>

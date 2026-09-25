@@ -1,4 +1,4 @@
-"use client";
+'use client';
 
 import {
   createContext,
@@ -7,18 +7,23 @@ import {
   useEffect,
   useState,
   type ReactNode,
-} from "react";
+} from 'react';
 
 import {
   DEFAULT_MODE,
   DEFAULT_THEME,
+  DEFAULT_UI_EXPERIENCE,
   MODE_STORAGE_KEY,
+  NOVA_UI_ENABLED,
   STORAGE_KEY,
+  UI_EXPERIENCE_STORAGE_KEY,
   isMode,
   isThemeId,
+  isUiExperience,
   type Mode,
   type ThemeId,
-} from "@/lib/themes";
+  type UiExperience,
+} from '@/lib/themes';
 
 /**
  * ThemeProvider — wraps the whole app, owns the two theming axes:
@@ -43,12 +48,14 @@ interface ThemeContextValue {
   mode: Mode;
   setMode: (next: Mode) => void;
   toggleMode: () => void;
+  experience: UiExperience;
+  setExperience: (next: UiExperience) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 function readInitialTheme(): ThemeId {
-  if (typeof window === "undefined") return DEFAULT_THEME;
+  if (typeof window === 'undefined') return DEFAULT_THEME;
   // Whatever the boot script applied is the truth. Fall back to
   // localStorage / default if for some reason the attribute is missing
   // (e.g. someone bypassed the boot script in a custom layout).
@@ -64,7 +71,7 @@ function readInitialTheme(): ThemeId {
 }
 
 function readInitialMode(): Mode {
-  if (typeof window === "undefined") return DEFAULT_MODE;
+  if (typeof window === 'undefined') return DEFAULT_MODE;
   const fromAttr = document.documentElement.dataset.mode;
   if (isMode(fromAttr)) return fromAttr;
   try {
@@ -76,13 +83,31 @@ function readInitialMode(): Mode {
   return DEFAULT_MODE;
 }
 
+function readInitialExperience(): UiExperience {
+  if (!NOVA_UI_ENABLED || typeof window === 'undefined') {
+    return DEFAULT_UI_EXPERIENCE;
+  }
+  const fromAttr = document.documentElement.dataset.ui;
+  if (isUiExperience(fromAttr)) return fromAttr;
+  try {
+    const stored = localStorage.getItem(UI_EXPERIENCE_STORAGE_KEY);
+    if (isUiExperience(stored)) return stored;
+  } catch {
+    // The DOM default remains the safe classic experience.
+  }
+  return DEFAULT_UI_EXPERIENCE;
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeId>(readInitialTheme);
   const [mode, setModeState] = useState<Mode>(readInitialMode);
+  const [experience, setExperienceState] = useState<UiExperience>(
+    readInitialExperience
+  );
 
   const setTheme = useCallback((next: ThemeId) => {
     setThemeState(next);
-    if (typeof document !== "undefined") {
+    if (typeof document !== 'undefined') {
       document.documentElement.dataset.theme = next;
     }
     try {
@@ -95,7 +120,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setMode = useCallback((next: Mode) => {
     setModeState(next);
-    if (typeof document !== "undefined") {
+    if (typeof document !== 'undefined') {
       document.documentElement.dataset.mode = next;
     }
     try {
@@ -106,8 +131,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleMode = useCallback(() => {
-    setMode(mode === "dark" ? "light" : "dark");
+    setMode(mode === 'dark' ? 'light' : 'dark');
   }, [mode, setMode]);
+
+  const setExperience = useCallback((next: UiExperience) => {
+    if (!NOVA_UI_ENABLED) return;
+    setExperienceState(next);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.ui = next;
+    }
+    try {
+      localStorage.setItem(UI_EXPERIENCE_STORAGE_KEY, next);
+    } catch {
+      // Keep the in-memory choice for the current tab.
+    }
+  }, []);
 
   // Sync from other tabs — change theme or mode in tab A, tab B
   // catches up without a refresh.
@@ -125,14 +163,34 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           setModeState(e.newValue);
           document.documentElement.dataset.mode = e.newValue;
         }
+        return;
+      }
+      if (
+        NOVA_UI_ENABLED &&
+        e.key === UI_EXPERIENCE_STORAGE_KEY &&
+        isUiExperience(e.newValue) &&
+        e.newValue !== experience
+      ) {
+        setExperienceState(e.newValue);
+        document.documentElement.dataset.ui = e.newValue;
       }
     }
-    window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [theme, mode]);
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [theme, mode, experience]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, mode, setMode, toggleMode }}>
+    <ThemeContext.Provider
+      value={{
+        theme,
+        setTheme,
+        mode,
+        setMode,
+        toggleMode,
+        experience,
+        setExperience,
+      }}
+    >
       {children}
     </ThemeContext.Provider>
   );
@@ -150,6 +208,8 @@ export function useTheme(): ThemeContextValue {
       mode: DEFAULT_MODE,
       setMode: () => {},
       toggleMode: () => {},
+      experience: DEFAULT_UI_EXPERIENCE,
+      setExperience: () => {},
     };
   }
   return ctx;

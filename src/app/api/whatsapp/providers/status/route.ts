@@ -9,6 +9,7 @@ export async function GET() {
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', ctx.accountId)
+      .eq('is_primary', true)
       .maybeSingle()
 
     if (error || !config) {

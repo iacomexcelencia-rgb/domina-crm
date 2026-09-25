@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   findCustomer: vi.fn(),
   createPayment: vi.fn(),
   createSubscription: vi.fn(),
+  updateSubscriptionAmount: vi.fn(),
+  removeSubscription: vi.fn(),
   listSubscriptionPayments: vi.fn(),
   getPixQrCode: vi.fn(),
 }));
@@ -21,13 +23,14 @@ vi.mock('@/lib/billing/asaas', async (importOriginal) => {
     findOrCreateAsaasCustomer: mocks.findCustomer,
     createAsaasPayment: mocks.createPayment,
     createAsaasSubscription: mocks.createSubscription,
+    updateAsaasSubscriptionAmount: mocks.updateSubscriptionAmount,
+    removeAsaasSubscription: mocks.removeSubscription,
     listAsaasSubscriptionPayments: mocks.listSubscriptionPayments,
     getAsaasPixQrCode: mocks.getPixQrCode,
   };
 });
 
 type DbState = {
-  betaAuthorized: boolean;
   previousOrder: Record<string, unknown> | null;
   insertedOrder: Record<string, unknown> | null;
   updatedOrder: Record<string, unknown> | null;
@@ -35,7 +38,7 @@ type DbState = {
 
 let db: DbState;
 
-function makeBuilder(table: string) {
+function makeBuilder() {
   let operation = 'select';
   let payload: Record<string, unknown> = {};
   const builder: Record<string, unknown> = {};
@@ -55,12 +58,6 @@ function makeBuilder(table: string) {
   });
 
   const terminal = () => {
-    if (table === 'accounts') {
-      return Promise.resolve({
-        data: { mirror_send_beta_enabled: db.betaAuthorized },
-        error: null,
-      });
-    }
     if (operation === 'insert') {
       db.insertedOrder = { id: 'order-1', ...payload };
       return Promise.resolve({ data: { id: 'order-1' }, error: null });
@@ -79,7 +76,7 @@ function makeBuilder(table: string) {
 }
 
 const adminMock = {
-  from: vi.fn((table: string) => makeBuilder(table)),
+  from: vi.fn(() => makeBuilder()),
 };
 
 vi.mock('@/lib/supabase/admin', () => ({
@@ -117,7 +114,6 @@ describe('POST /api/billing/asaas/checkout', () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role';
     db = {
-      betaAuthorized: false,
       previousOrder: null,
       insertedOrder: null,
       updatedOrder: null,
@@ -134,6 +130,8 @@ describe('POST /api/billing/asaas/checkout', () => {
       invoiceUrl: 'https://asaas.example/invoice',
     });
     mocks.createSubscription.mockResolvedValue({ id: 'sub-1' });
+    mocks.updateSubscriptionAmount.mockResolvedValue({ id: 'sub-1' });
+    mocks.removeSubscription.mockResolvedValue({ id: 'sub-1', deleted: true });
     mocks.listSubscriptionPayments.mockResolvedValue({
       data: [{ id: 'pay-sub-1', invoiceUrl: 'https://asaas.example/sub' }],
     });
@@ -157,42 +155,45 @@ describe('POST /api/billing/asaas/checkout', () => {
     expect(mocks.requireRole).not.toHaveBeenCalled();
   });
 
-  it('never creates a public Complete charge for an unauthorized account', async () => {
+  it('creates the single DOMINA subscription for 7990 per month', async () => {
     const response = await POST(checkoutRequest('complete'));
-    const body = await response.json();
-    expect(response.status).toBe(403);
-    expect(body.error).toBe('complete_beta_unavailable');
-    expect(mocks.findCustomer).not.toHaveBeenCalled();
-    expect(mocks.createSubscription).not.toHaveBeenCalled();
-    expect(db.insertedOrder).toBeNull();
-  });
-
-  it('recognizes an authorized Complete beta but still creates no charge', async () => {
-    db.betaAuthorized = true;
-    const response = await POST(checkoutRequest('complete'));
-    const body = await response.json();
-    expect(response.status).toBe(409);
-    expect(body.error).toBe('complete_beta_manual_activation');
-    expect(mocks.createSubscription).not.toHaveBeenCalled();
-    expect(db.insertedOrder).toBeNull();
-  });
-
-  it('creates the Essential monthly subscription for exactly 3799 cents', async () => {
-    const response = await POST(checkoutRequest('essential'));
     expect(response.status).toBe(201);
     expect(db.insertedOrder).toMatchObject({
-      product_code: 'essential',
+      product_code: 'complete',
       kind: 'subscription',
-      amount_cents: 3799,
+      amount_cents: 7990,
       currency: 'BRL',
     });
     expect(mocks.createSubscription).toHaveBeenCalledWith(
       expect.objectContaining({
-        amountCents: 3799,
+        amountCents: 7990,
         billingType: 'PIX',
+        description: 'DOMINA CRM - assinatura mensal',
       })
     );
+    expect(mocks.updateSubscriptionAmount).not.toHaveBeenCalled();
+    expect(mocks.removeSubscription).not.toHaveBeenCalled();
     expect(mocks.getPixQrCode).toHaveBeenCalledWith('pay-sub-1');
+  });
+
+  it('maps an old Essential checkout link to the single current plan', async () => {
+    const response = await POST(checkoutRequest('essential'));
+
+    expect(response.status).toBe(201);
+    expect(db.insertedOrder).toMatchObject({
+      product_code: 'complete',
+      amount_cents: 7990,
+    });
+  });
+
+  it('removes the subscription if its first payment cannot be found', async () => {
+    mocks.listSubscriptionPayments.mockResolvedValueOnce({ data: [] });
+
+    const response = await POST(checkoutRequest('complete'));
+
+    expect(response.status).toBe(500);
+    expect(mocks.removeSubscription).toHaveBeenCalledWith('sub-1');
+    expect(db.updatedOrder).toMatchObject({ status: 'failed' });
   });
 
   it.each([

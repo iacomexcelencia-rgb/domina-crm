@@ -1,40 +1,45 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { AuthProvider, useAuth } from "@/hooks/use-auth";
-import { Sidebar } from "@/components/layout/sidebar";
-import { Header } from "@/components/layout/header";
-import { PresenceHeartbeat } from "@/components/presence/presence-heartbeat";
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { AuthProvider, useAuth } from '@/hooks/use-auth';
+import { Sidebar } from '@/components/layout/sidebar';
+import { Header } from '@/components/layout/header';
+import { PresenceHeartbeat } from '@/components/presence/presence-heartbeat';
+import { BillingRenewalNotice } from '@/components/billing/billing-renewal-notice';
+import { useAppointmentReminders } from '@/hooks/use-appointment-reminders';
+import { ExperienceProfileSync } from '@/components/layout/experience-profile-sync';
+import { MobileNav } from '@/components/layout/mobile-nav';
 
 const CORE_DEV_WARMUP_ROUTES = [
-  "/inbox",
-  "/contacts",
-  "/pipelines",
-  "/radar",
-  "/settings",
-  "/notifications",
+  '/inbox',
+  '/contacts',
+  '/agenda',
+  '/pipelines',
+  '/radar',
+  '/settings',
+  '/notifications',
 ] as const;
 
 const ADMIN_DEV_WARMUP_ROUTES = [
-  "/flows",
-  "/broadcasts",
-  "/automations",
-  "/agents",
+  '/flows',
+  '/broadcasts',
+  '/automations',
+  '/agents',
 ] as const;
 
 function DevRouteWarmup() {
   const { isPlatformAdmin, profileLoading } = useAuth();
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
+    if (process.env.NODE_ENV !== 'development') return;
     if (profileLoading) return;
 
     const marker = isPlatformAdmin
-      ? "domina-crm.dev-routes-warmed.admin.v2"
-      : "domina-crm.dev-routes-warmed.core.v2";
+      ? 'domina-crm.dev-routes-warmed.admin.v2'
+      : 'domina-crm.dev-routes-warmed.core.v2';
     if (sessionStorage.getItem(marker)) return;
-    sessionStorage.setItem(marker, "1");
+    sessionStorage.setItem(marker, '1');
 
     let started = false;
     const warmRoutes = async () => {
@@ -44,9 +49,9 @@ function DevRouteWarmup() {
       for (const route of routes) {
         try {
           await fetch(route, {
-            cache: "no-store",
-            credentials: "same-origin",
-            headers: { "x-domina-dev-warmup": "1" },
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: { 'x-domina-dev-warmup': '1' },
           });
         } catch {
           // A route failure should not prevent the remaining modules from
@@ -60,7 +65,7 @@ function DevRouteWarmup() {
         started = true;
         void warmRoutes();
       },
-      { timeout: 2500 },
+      { timeout: 2500 }
     );
 
     return () => {
@@ -81,6 +86,7 @@ function DevRouteWarmup() {
 function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   const router = useRouter();
+  useAppointmentReminders();
 
   // Sidebar drawer state — only used on mobile. On lg+ the sidebar is
   // always visible and this stays at `false` (ignored by the component).
@@ -89,16 +95,16 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!loading && !user) {
-      router.push("/login");
+      router.push('/login');
     }
   }, [user, loading, router]);
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background">
+      <div className="bg-background flex h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <p className="text-sm text-muted-foreground">Loading...</p>
+          <div className="border-primary h-8 w-8 animate-spin rounded-full border-2 border-t-transparent" />
+          <p className="text-muted-foreground text-sm">Loading...</p>
         </div>
       </div>
     );
@@ -107,16 +113,23 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   if (!user) return null;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
+    <div className="domina-app-shell bg-background flex h-screen overflow-hidden">
       {/* Reports this tab's online/away presence once we know a user is
           signed in. Headless — renders nothing. */}
       <PresenceHeartbeat />
+      <ExperienceProfileSync />
       <DevRouteWarmup />
       <Sidebar open={sidebarOpen} onClose={closeSidebar} />
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="relative flex flex-1 flex-col overflow-hidden">
         <Header onOpenSidebar={() => setSidebarOpen(true)} />
+        <BillingRenewalNotice />
         {/* Thinner horizontal padding on mobile so cards have room to breathe. */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+        <main className="domina-main nova:pb-24 nova:lg:pb-8 flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="domina-page mx-auto w-full max-w-[1800px]">
+            {children}
+          </div>
+        </main>
+        <MobileNav />
       </div>
     </div>
   );

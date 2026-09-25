@@ -1,28 +1,41 @@
-import { createServerClient } from '@supabase/ssr'
-import { NextResponse, type NextRequest } from 'next/server'
+import { createServerClient } from '@supabase/ssr';
+import { NextResponse, type NextRequest } from 'next/server';
+import { getRequestPolicyFailure } from '@/lib/security/request-policy';
 
 function hasBillingAccess(account: {
-  billing_status: string | null
-  trial_ends_at: string | null
-  subscription_ends_at: string | null
+  billing_status: string | null;
+  trial_ends_at: string | null;
+  subscription_ends_at: string | null;
 }) {
-  const now = Date.now()
-  if (account.billing_status === 'lifetime') return true
+  const now = Date.now();
+  if (account.billing_status === 'lifetime') return true;
   if (account.billing_status === 'trialing') {
     return account.trial_ends_at
       ? new Date(account.trial_ends_at).getTime() > now
-      : false
+      : false;
   }
   if (account.billing_status === 'active') {
     return account.subscription_ends_at
       ? new Date(account.subscription_ends_at).getTime() > now
-      : true
+      : true;
   }
-  return false
+  return false;
 }
 
 export async function middleware(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({ request })
+  const policyFailure = getRequestPolicyFailure(request);
+  if (policyFailure) {
+    const message =
+      policyFailure === 'body_too_large'
+        ? 'Request body is too large'
+        : 'Request origin is not allowed';
+    return NextResponse.json(
+      { error: message },
+      { status: policyFailure === 'body_too_large' ? 413 : 403 }
+    );
+  }
+
+  let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -30,29 +43,29 @@ export async function middleware(request: NextRequest) {
     {
       cookies: {
         getAll() {
-          return request.cookies.getAll()
+          return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
+          cookiesToSet.forEach(({ name, value }) =>
+            request.cookies.set(name, value)
+          );
+          supabaseResponse = NextResponse.next({ request });
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
-          )
+          );
         },
       },
     }
-  )
+  );
 
   // Verify the access token with JWT claims. With asymmetric signing keys
   // this is validated locally through JWKS instead of contacting Auth on
   // every navigation; Supabase safely falls back to the Auth server when
   // the project still uses a symmetric signing secret.
-  const { data: claimsData } = await supabase.auth.getClaims()
+  const { data: claimsData } = await supabase.auth.getClaims();
   const userId =
-    typeof claimsData?.claims?.sub === 'string'
-      ? claimsData.claims.sub
-      : null
-  const user = userId ? { id: userId } : null
+    typeof claimsData?.claims?.sub === 'string' ? claimsData.claims.sub : null;
+  const user = userId ? { id: userId } : null;
 
   // getClaims() transparently refreshes an expired access token, which
   // ROTATES the refresh token and writes the new cookies onto
@@ -66,10 +79,10 @@ export async function middleware(request: NextRequest) {
   // refreshed cookies onto whatever response we hand back to fix that.
   const withRefreshedCookies = <T extends NextResponse>(response: T): T => {
     supabaseResponse.cookies.getAll().forEach((cookie) => {
-      response.cookies.set(cookie)
-    })
-    return response
-  }
+      response.cookies.set(cookie);
+    });
+    return response;
+  };
 
   // Auth pages - redirect to dashboard if already logged in.
   // Exception: when an invite token is in the query string we
@@ -77,25 +90,26 @@ export async function middleware(request: NextRequest) {
   // they can accept the invitation in one click. Without this,
   // a forwarded invite link to someone who's already signed in
   // would silently drop them on /dashboard.
-  if (user && (
-    request.nextUrl.pathname === '/login' ||
-    request.nextUrl.pathname === '/signup' ||
-    request.nextUrl.pathname === '/forgot-password'
-  )) {
-    const url = request.nextUrl.clone()
-    const inviteToken = request.nextUrl.searchParams.get('invite')
+  if (
+    user &&
+    (request.nextUrl.pathname === '/login' ||
+      request.nextUrl.pathname === '/signup' ||
+      request.nextUrl.pathname === '/forgot-password')
+  ) {
+    const url = request.nextUrl.clone();
+    const inviteToken = request.nextUrl.searchParams.get('invite');
     if (
       inviteToken &&
       (request.nextUrl.pathname === '/login' ||
         request.nextUrl.pathname === '/signup')
     ) {
-      url.pathname = `/join/${encodeURIComponent(inviteToken)}`
-      url.search = ''
+      url.pathname = `/join/${encodeURIComponent(inviteToken)}`;
+      url.search = '';
     } else {
-      url.pathname = '/dashboard'
-      url.search = ''
+      url.pathname = '/dashboard';
+      url.search = '';
     }
-    return withRefreshedCookies(NextResponse.redirect(url))
+    return withRefreshedCookies(NextResponse.redirect(url));
   }
 
   // Protected pages - redirect to login if not authenticated
@@ -112,13 +126,17 @@ export async function middleware(request: NextRequest) {
     '/agents',
     '/notifications',
     '/billing',
+    '/checkout',
     '/lead-intake',
     '/admin',
-  ]
-  if (!user && protectedPaths.some(path => request.nextUrl.pathname.startsWith(path))) {
-    const url = request.nextUrl.clone()
-    url.pathname = '/login'
-    return withRefreshedCookies(NextResponse.redirect(url))
+  ];
+  if (
+    !user &&
+    protectedPaths.some((path) => request.nextUrl.pathname.startsWith(path))
+  ) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/login';
+    return withRefreshedCookies(NextResponse.redirect(url));
   }
 
   const authedApiPrefixes = [
@@ -130,20 +148,21 @@ export async function middleware(request: NextRequest) {
     '/api/platform',
     '/api/radar',
     '/api/whatsapp',
-  ]
+  ];
   const isPublicApi =
     request.nextUrl.pathname.includes('/webhook') ||
     request.nextUrl.pathname.includes('/cron') ||
     request.nextUrl.pathname === '/api/whatsapp/mirror/events' ||
-    request.nextUrl.pathname.startsWith('/api/invitations/')
+    request.nextUrl.pathname.startsWith('/api/invitations/');
   const isAuthedApi =
-    authedApiPrefixes.some(path => request.nextUrl.pathname.startsWith(path)) &&
-    !isPublicApi
+    authedApiPrefixes.some((path) =>
+      request.nextUrl.pathname.startsWith(path)
+    ) && !isPublicApi;
 
   if (!user && isAuthedApi) {
     return withRefreshedCookies(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    )
+    );
   }
 
   const previewLockedApiPrefixes = [
@@ -151,13 +170,13 @@ export async function middleware(request: NextRequest) {
     '/api/automations',
     '/api/flows',
     '/api/whatsapp/broadcast',
-  ]
+  ];
   const isPreviewLockedApi =
     !!user &&
-    previewLockedApiPrefixes.some(path =>
+    previewLockedApiPrefixes.some((path) =>
       request.nextUrl.pathname.startsWith(path)
     ) &&
-    !isPublicApi
+    !isPublicApi;
 
   if (isPreviewLockedApi) {
     const { data: platformAdmin } = await supabase
@@ -165,7 +184,7 @@ export async function middleware(request: NextRequest) {
       .select('user_id')
       .eq('user_id', user.id)
       .eq('is_active', true)
-      .maybeSingle()
+      .maybeSingle();
 
     if (!platformAdmin) {
       return withRefreshedCookies(
@@ -175,61 +194,65 @@ export async function middleware(request: NextRequest) {
               'Este módulo está em breve e está liberado somente para administradores globais do DOMINA CRM.',
             code: 'preview_module_locked',
           },
-          { status: 403 },
-        ),
-      )
+          { status: 403 }
+        )
+      );
     }
   }
 
   const needsBillingGate =
     !!user &&
-    (
-      protectedPaths.some(path => request.nextUrl.pathname.startsWith(path)) ||
-      isAuthedApi
-    ) &&
+    (protectedPaths.some((path) => request.nextUrl.pathname.startsWith(path)) ||
+      isAuthedApi) &&
     !request.nextUrl.pathname.startsWith('/billing') &&
+    !request.nextUrl.pathname.startsWith('/checkout') &&
     !request.nextUrl.pathname.startsWith('/admin') &&
     !request.nextUrl.pathname.startsWith('/api/platform') &&
-    !request.nextUrl.pathname.startsWith('/api/account')
+    !request.nextUrl.pathname.startsWith('/api/account');
 
   if (needsBillingGate) {
     const { data: profile } = await supabase
       .from('profiles')
-      .select(`
+      .select(
+        `
         account:accounts!profiles_account_id_fkey (
           billing_status,
           trial_ends_at,
           subscription_ends_at
         )
-      `)
+      `
+      )
       .eq('user_id', user.id)
-      .maybeSingle()
+      .maybeSingle();
 
     const account = Array.isArray(profile?.account)
       ? profile.account[0]
-      : profile?.account
+      : profile?.account;
 
     if (account && !hasBillingAccess(account)) {
       if (request.nextUrl.pathname.startsWith('/api/')) {
         return withRefreshedCookies(
           NextResponse.json(
-            { error: 'Seu trial terminou. Ative uma assinatura para continuar.' },
-            { status: 402 },
-          ),
-        )
+            {
+              error:
+                'Sua assinatura não está ativa. Conclua o pagamento para continuar.',
+            },
+            { status: 402 }
+          )
+        );
       }
-      const url = request.nextUrl.clone()
-      url.pathname = '/billing'
-      url.search = ''
-      return withRefreshedCookies(NextResponse.redirect(url))
+      const url = request.nextUrl.clone();
+      url.pathname = '/billing';
+      url.search = '';
+      return withRefreshedCookies(NextResponse.redirect(url));
     }
   }
 
-  return supabaseResponse
+  return supabaseResponse;
 }
 
 export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
   ],
-}
+};

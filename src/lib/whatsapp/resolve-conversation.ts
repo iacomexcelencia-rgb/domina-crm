@@ -59,6 +59,7 @@ export async function resolveConversationByPhone(
     .from('whatsapp_config')
     .select('id')
     .eq('account_id', accountId)
+    .eq('is_primary', true)
     .maybeSingle();
   if (!config) {
     throw new SendMessageError(
@@ -144,6 +145,7 @@ export async function resolveConversationByPhone(
     .select('id')
     .eq('account_id', accountId)
     .eq('contact_id', contactId)
+    .eq('whatsapp_config_id', config.id)
     .maybeSingle();
 
   if (conv?.id) {
@@ -156,6 +158,7 @@ export async function resolveConversationByPhone(
       account_id: accountId,
       user_id: ownerUserId,
       contact_id: contactId,
+      whatsapp_config_id: config.id,
     })
     .select('id')
     .single();

@@ -1,4 +1,5 @@
-import type { AccountRole } from "@/lib/auth/roles";
+import type { AccountRole } from '@/lib/auth/roles';
+import type { UiExperience } from '@/lib/themes';
 
 export interface Profile {
   id: string;
@@ -22,6 +23,8 @@ export interface Profile {
    * the `profiles` row.
    */
   beta_features?: string[];
+  /** User-selected presentation. It never changes routes or permissions. */
+  ui_experience?: UiExperience;
   /**
    * Account this profile is a member of. Added by
    * `017_account_sharing.sql`; NOT NULL in the DB post-backfill.
@@ -77,7 +80,7 @@ export interface AccountInvitation {
   id: string;
   account_id: string;
   /** Roles offered via invite — owner is never offered. */
-  role: Exclude<AccountRole, "owner">;
+  role: Exclude<AccountRole, 'owner'>;
   created_by_user_id: string | null;
   label: string | null;
   created_at: string;
@@ -100,6 +103,10 @@ export interface Contact {
   city?: string;
   state_code?: string;
   avatar_url?: string;
+  /** Birthday is stored as recurring day/month. The year is optional. */
+  birthday_day?: number | null;
+  birthday_month?: number | null;
+  birthday_year?: number | null;
   created_at: string;
   updated_at: string;
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
@@ -143,8 +150,28 @@ export interface ContactNote {
   id: string;
   contact_id: string;
   user_id: string;
+  account_id: string;
   note_text: string;
   created_at: string;
+}
+
+export type ContactAppointmentKind = 'call' | 'meeting' | 'follow_up' | 'other';
+export type ContactAppointmentStatus = 'scheduled' | 'completed' | 'cancelled';
+
+export interface ContactAppointment {
+  id: string;
+  account_id: string;
+  contact_id: string;
+  deal_id?: string | null;
+  user_id: string;
+  kind: ContactAppointmentKind;
+  title: string;
+  scheduled_at: string;
+  timezone: string;
+  details?: string | null;
+  status: ContactAppointmentStatus;
+  created_at: string;
+  updated_at: string;
 }
 
 export type ConversationStatus = 'open' | 'pending' | 'closed';
@@ -152,7 +179,9 @@ export type ConversationStatus = 'open' | 'pending' | 'closed';
 export interface Conversation {
   id: string;
   user_id: string;
+  account_id?: string;
   contact_id: string;
+  whatsapp_config_id?: string | null;
   status: ConversationStatus;
   assigned_agent_id?: string;
   last_message_text?: string;
@@ -161,13 +190,17 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
   contact?: Contact;
+  whatsapp_config?: Pick<
+    WhatsAppConfig,
+    'id' | 'display_name' | 'provider_phone' | 'provider' | 'provider_status'
+  > | null;
 }
 
 // ============================================================
 // Notifications (migration 027)
 // ============================================================
 
-export type NotificationType = 'conversation_assigned';
+export type NotificationType = 'conversation_assigned' | 'appointment_reminder';
 
 export interface Notification {
   id: string;
@@ -177,6 +210,7 @@ export interface Notification {
   type: NotificationType;
   conversation_id?: string;
   contact_id?: string;
+  appointment_id?: string;
   /** Who triggered it. Null when an automation/system assigned it. */
   actor_user_id?: string;
   title: string;
@@ -196,12 +230,11 @@ export type ContentType =
   | 'template'
   /** Customer tapped a reply button or list row on a message we sent. */
   | 'interactive';
-export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+export type MessageStatus =
+  'sending' | 'sent' | 'delivered' | 'read' | 'failed';
 export type MessageProvider = 'meta' | 'evolution' | 'zapi' | 'baileys';
 export type MessageProviderDirection =
-  | 'customer_inbound'
-  | 'phone_outbound'
-  | 'crm_outbound';
+  'customer_inbound' | 'phone_outbound' | 'crm_outbound';
 
 export interface Message {
   id: string;
@@ -211,6 +244,10 @@ export interface Message {
   content_type: ContentType;
   content_text?: string;
   media_url?: string;
+  media_storage_path?: string;
+  media_mime_type?: string;
+  media_filename?: string;
+  media_size_bytes?: number;
   template_name?: string;
   message_id?: string;
   status: MessageStatus;
@@ -226,6 +263,56 @@ export interface Message {
    * cue (renders with a "↩ button reply" affordance).
    */
   interactive_reply_id?: string;
+}
+
+export interface WhatsAppGroup {
+  id: string;
+  account_id: string;
+  whatsapp_config_id: string;
+  group_jid: string;
+  subject: string;
+  description?: string | null;
+  participant_count: number;
+  is_announcement: boolean;
+  is_enabled: boolean;
+  last_message_text?: string | null;
+  last_message_at?: string | null;
+  unread_count: number;
+  discovered_at: string;
+  updated_at: string;
+}
+
+export interface WhatsAppGroupDocumentLink {
+  id: string;
+  account_id: string;
+  group_message_id: string;
+  contact_id?: string | null;
+  deal_id?: string | null;
+  linked_by_user_id: string;
+  created_at: string;
+  contact?: Pick<Contact, 'id' | 'name' | 'phone'> | null;
+  deal?: Pick<Deal, 'id' | 'title'> | null;
+}
+
+export interface WhatsAppGroupMessage {
+  id: string;
+  account_id: string;
+  group_id: string;
+  provider_message_id: string;
+  sender_type: 'participant' | 'agent';
+  sender_jid?: string | null;
+  sender_phone?: string | null;
+  sender_name?: string | null;
+  content_type: 'text' | 'image' | 'document' | 'audio' | 'video' | 'location';
+  content_text?: string | null;
+  media_url?: string | null;
+  media_storage_path?: string | null;
+  media_mime_type?: string | null;
+  media_filename?: string | null;
+  media_size_bytes?: number | null;
+  status: MessageStatus;
+  created_at: string;
+  links?: WhatsAppGroupDocumentLink[];
 }
 
 export type ReactionActor = 'customer' | 'agent';
@@ -244,6 +331,10 @@ export interface WhatsAppConfig {
   id: string;
   user_id: string;
   account_id?: string;
+  display_name: string;
+  is_primary?: boolean;
+  default_pipeline_id?: string | null;
+  default_stage_id?: string | null;
   phone_number_id?: string | null;
   waba_id?: string;
   access_token?: string | null;
@@ -410,6 +501,9 @@ export interface Deal {
   value: number;
   currency?: string;
   notes?: string;
+  latest_note_text?: string | null;
+  latest_note_at?: string | null;
+  financial?: DealFinancial | DealFinancial[] | null;
   expected_close_date?: string;
   status?: DealStatus;
   qualification_criterion_id?: string | null;
@@ -424,8 +518,17 @@ export interface Deal {
   assignee?: Profile;
 }
 
-export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
-export type RecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
+export interface DealFinancial {
+  deal_id?: string;
+  account_id?: string;
+  value: number;
+  currency: string;
+}
+
+export type BroadcastStatus =
+  'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
+export type RecipientStatus =
+  'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
 
 export interface Broadcast {
   id: string;
@@ -567,10 +670,7 @@ export interface WaitStepConfig {
 }
 
 export type ConditionSubject =
-  | 'contact_field'
-  | 'tag_presence'
-  | 'message_content'
-  | 'time_of_day';
+  'contact_field' | 'tag_presence' | 'message_content' | 'time_of_day';
 
 export interface ConditionStepConfig {
   subject: ConditionSubject;

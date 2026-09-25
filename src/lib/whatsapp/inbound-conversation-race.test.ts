@@ -33,6 +33,7 @@ describe('findOrCreateConversation', () => {
     const findBuilder = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
       maybeSingle,
     }
     const insertBuilder = {
@@ -65,5 +66,38 @@ describe('findOrCreateConversation', () => {
       conversation: { id: 'conversation-winner', unread_count: 0 },
       created: false,
     })
+  })
+
+  it('creates a separate conversation for the selected WhatsApp channel', async () => {
+    vi.clearAllMocks()
+    from.mockReset()
+    const findBuilder = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      is: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+    }
+    const insert = vi.fn().mockReturnThis()
+    const insertBuilder = {
+      insert,
+      select: vi.fn().mockReturnThis(),
+      single: vi.fn().mockResolvedValue({
+        data: { id: 'conversation-channel-2', unread_count: 0 },
+        error: null,
+      }),
+    }
+    from.mockReturnValueOnce(findBuilder).mockReturnValueOnce(insertBuilder)
+
+    const result = await findOrCreateConversation(
+      'account-1',
+      'user-1',
+      'contact-1',
+      'channel-2',
+    )
+
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({ whatsapp_config_id: 'channel-2' }),
+    )
+    expect(result?.created).toBe(true)
   })
 })

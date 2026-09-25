@@ -1,8 +1,9 @@
-"use client";
+'use client';
 
-import type { Deal, PipelineStage } from "@/types";
-import { Calendar, Check, Phone, X } from "lucide-react";
-import { formatCurrency } from "@/lib/currency";
+import type { Deal, PipelineStage } from '@/types';
+import { Calendar, Check, Phone, StickyNote, X } from 'lucide-react';
+import { formatCurrency } from '@/lib/currency';
+import { useAuth } from '@/hooks/use-auth';
 
 interface DealCardProps {
   deal: Deal;
@@ -12,21 +13,22 @@ interface DealCardProps {
 }
 
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
+  return new Date(dateStr).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
   });
 }
 
 function initials(name?: string, fallback?: string) {
-  const source = (name || fallback || "?").trim();
-  if (!source) return "?";
+  const source = (name || fallback || '?').trim();
+  if (!source) return '?';
   return source.charAt(0).toUpperCase();
 }
 
 export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
   const assigneeLabel = deal.assignee?.full_name || null;
+  const { canEditSettings } = useAuth();
 
   return (
     <button
@@ -38,30 +40,30 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         e.stopPropagation();
         onEdit(deal);
       }}
-      className={`group relative w-full cursor-pointer rounded-xl border border-border/50 bg-muted/70 pl-4 pr-3 py-3 text-left shadow-sm transition-all ${
+      className={`group border-border/50 bg-muted/70 nova:border-border/70 nova:bg-background/65 nova:shadow-md nova:backdrop-blur-sm relative w-full cursor-pointer rounded-xl border py-3 pr-3 pl-4 text-left shadow-sm transition-all ${
         isOverlay
-          ? "shadow-xl"
-          : "hover:-translate-y-0.5 hover:border-border hover:bg-muted hover:shadow-lg"
+          ? 'nova:scale-[1.02] nova:border-primary/30 nova:shadow-2xl shadow-xl'
+          : 'hover:border-border hover:bg-muted nova:hover:-translate-y-1 nova:hover:border-primary/25 nova:hover:bg-card nova:hover:shadow-xl hover:-translate-y-0.5 hover:shadow-lg'
       }`}
     >
       {/* 4px left accent bar using stage color */}
       <span
         aria-hidden
-        className="absolute left-0 top-0 h-full w-1 rounded-l-xl"
-        style={{ backgroundColor: stage?.color ?? "#94a3b8" }}
+        className="absolute top-0 left-0 h-full w-1 rounded-l-xl"
+        style={{ backgroundColor: stage?.color ?? '#94a3b8' }}
       />
 
       <div className="flex items-start justify-between gap-2">
-        <h4 className="flex-1 text-sm font-semibold leading-snug text-foreground break-words">
+        <h4 className="text-foreground flex-1 text-sm leading-snug font-semibold break-words">
           {deal.title}
         </h4>
-        {deal.status === "won" && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary">
+        {deal.status === 'won' && (
+          <span className="bg-primary/15 text-primary inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold">
             <Check className="h-3 w-3" />
             Ganho
           </span>
         )}
-        {deal.status === "lost" && (
+        {deal.status === 'lost' && (
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-400">
             <X className="h-3 w-3" />
             Perdido
@@ -71,9 +73,9 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
 
       {/* Phone row */}
       <div className="mt-2 flex items-center gap-2">
-        <Phone className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate text-xs text-muted-foreground">
-          {deal.contact?.phone || "Telefone não informado"}
+        <Phone className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+        <span className="text-muted-foreground truncate text-xs">
+          {deal.contact?.phone || 'Telefone não informado'}
         </span>
       </div>
 
@@ -90,19 +92,31 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
             </span>
           ))}
           {deal.contact.tags.length > 2 && (
-            <span className="rounded-full bg-background/70 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+            <span className="bg-background/70 text-muted-foreground rounded-full px-1.5 py-0.5 text-[9px]">
               +{deal.contact.tags.length - 2}
             </span>
           )}
         </div>
       )}
 
+      {deal.latest_note_text && (
+        <div
+          className="bg-background/50 mt-2 flex min-w-0 items-start gap-1.5 rounded-md px-2 py-1.5"
+          title={deal.latest_note_text}
+        >
+          <StickyNote className="text-muted-foreground mt-0.5 size-3 shrink-0" />
+          <span className="text-muted-foreground line-clamp-2 text-[10px] leading-relaxed">
+            {deal.latest_note_text}
+          </span>
+        </div>
+      )}
+
       <div className="mt-2 flex items-center justify-between">
-        <span className="text-sm font-bold text-primary">
-          {formatCurrency(deal.value, deal.currency)}
+        <span className="text-primary text-sm font-bold">
+          {canEditSettings ? formatCurrency(deal.value, deal.currency) : '—'}
         </span>
         {deal.expected_close_date && (
-          <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="text-muted-foreground flex items-center gap-1 text-[11px]">
             <Calendar className="h-3 w-3" />
             {formatDate(deal.expected_close_date)}
           </span>
@@ -113,7 +127,7 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         <div className="mt-2 flex items-center justify-end">
           <span
             title={assigneeLabel}
-            className="flex h-5 w-5 items-center justify-center rounded-full bg-primary/15 text-[10px] font-semibold text-primary"
+            className="bg-primary/15 text-primary flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold"
           >
             {initials(assigneeLabel)}
           </span>

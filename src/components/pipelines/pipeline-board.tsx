@@ -1,6 +1,6 @@
-"use client";
+'use client';
 
-import { useMemo, useState } from "react";
+import { useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -13,13 +13,13 @@ import {
   closestCorners,
   type DragEndEvent,
   type DragStartEvent,
-} from "@dnd-kit/core";
-import type { Deal, PipelineStage } from "@/types";
-import { DealCard } from "./deal-card";
-import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
-import { useAuth } from "@/hooks/use-auth";
-import { formatCurrency } from "@/lib/currency";
+} from '@dnd-kit/core';
+import type { Deal, PipelineStage } from '@/types';
+import { DealCard } from './deal-card';
+import { Button } from '@/components/ui/button';
+import { Plus } from 'lucide-react';
+import { useAuth } from '@/hooks/use-auth';
+import { formatCurrency } from '@/lib/currency';
 
 interface PipelineBoardProps {
   stages: PipelineStage[];
@@ -36,12 +36,12 @@ export function PipelineBoard({
   onAddDeal,
   onEditDeal,
 }: PipelineBoardProps) {
-  const { defaultCurrency } = useAuth();
+  const { defaultCurrency, canEditSettings } = useAuth();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
 
   const sortedStages = useMemo(
     () => [...stages].sort((a, b) => a.position - b.position),
-    [stages],
+    [stages]
   );
 
   const dealsByStage = useMemo(() => {
@@ -59,11 +59,11 @@ export function PipelineBoard({
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     // Keyboard drag support: focus a card, Space to pick up, arrows to move,
     // Space to drop, Escape to cancel.
-    useSensor(KeyboardSensor),
+    useSensor(KeyboardSensor)
   );
 
   const activeDeal = activeDealId
-    ? deals.find((d) => d.id === activeDealId) ?? null
+    ? (deals.find((d) => d.id === activeDealId) ?? null)
     : null;
 
   function handleDragStart(event: DragStartEvent) {
@@ -102,12 +102,12 @@ export function PipelineBoard({
           natural layout. The board can still overflow horizontally on
           lg+ once a pipeline has many stages (columns keep a 260px
           min-width), so a thin scrollbar stays visible on desktop. */}
-      <div className="pipeline-scroll flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 lg:snap-none lg:overflow-x-scroll">
+      <div className="pipeline-scroll nova:gap-4 nova:py-2 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 lg:snap-none lg:overflow-x-scroll">
         {sortedStages.map((stage) => {
           const stageDeals = dealsByStage.get(stage.id) ?? [];
           const totalValue = stageDeals.reduce(
             (s, d) => s + Number(d.value || 0),
-            0,
+            0
           );
           return (
             <StageColumn
@@ -116,6 +116,7 @@ export function PipelineBoard({
               deals={stageDeals}
               totalValue={totalValue}
               currency={defaultCurrency}
+              showFinancials={canEditSettings}
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
             />
@@ -126,7 +127,7 @@ export function PipelineBoard({
       <DragOverlay
         dropAnimation={{
           duration: 200,
-          easing: "cubic-bezier(0.2, 0, 0, 1)",
+          easing: 'cubic-bezier(0.2, 0, 0, 1)',
         }}
       >
         {activeDeal ? (
@@ -190,6 +191,7 @@ function StageColumn({
   deals,
   totalValue,
   currency,
+  showFinancials,
   onAddDeal,
   onEditDeal,
 }: {
@@ -197,6 +199,7 @@ function StageColumn({
   deals: Deal[];
   totalValue: number;
   currency: string;
+  showFinancials: boolean;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
 }) {
@@ -209,34 +212,34 @@ function StageColumn({
     // restore the flex-1 share-the-row behavior. The droppable ref is
     // on the inner messages region below — intentionally NOT here, so
     // a drag over the column header doesn't highlight the whole column.
-    <div className="flex w-[85vw] min-w-[260px] max-w-[320px] shrink-0 snap-start flex-col rounded-xl border border-border bg-card/60 p-4 lg:w-[300px] lg:min-w-[300px] lg:max-w-[300px] lg:basis-[300px] lg:shrink-0 lg:snap-none">
+    <div className="border-border bg-card/60 nova:rounded-2xl nova:border-border/70 nova:bg-card/72 nova:shadow-[var(--nova-shadow-sm)] nova:backdrop-blur-xl flex w-[85vw] max-w-[320px] min-w-[260px] shrink-0 snap-start flex-col rounded-xl border p-4 lg:w-[300px] lg:max-w-[300px] lg:min-w-[300px] lg:shrink-0 lg:basis-[300px] lg:snap-none">
       {/* 3px colored top border — sits above the column's padding */}
       <div
         className="-mx-4 -mt-4 h-[3px] rounded-t-xl"
         style={{ backgroundColor: stage.color }}
       />
       <div className="flex items-center justify-between pt-3">
-        <h3 className="truncate text-sm font-semibold text-foreground">
+        <h3 className="text-foreground truncate text-sm font-semibold">
           {stage.name}
         </h3>
-        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+        <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium">
           {deals.length}
         </span>
       </div>
-      <p className="text-xs text-muted-foreground">
-        {formatCurrency(totalValue, currency)}
+      <p className="text-muted-foreground text-xs">
+        {showFinancials ? formatCurrency(totalValue, currency) : '—'}
       </p>
 
       <div
         ref={setNodeRef}
         className={`mt-3 flex flex-1 flex-col gap-2 rounded-lg transition-all ${
           isOver
-            ? "bg-primary/5 outline outline-2 outline-dashed outline-primary outline-offset-2"
-            : ""
+            ? 'bg-primary/5 outline-primary outline outline-2 outline-offset-2 outline-dashed'
+            : ''
         }`}
       >
         {deals.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center rounded-lg border-2 border-dashed border-border py-10 text-xs text-muted-foreground">
+          <div className="border-border text-muted-foreground flex flex-1 items-center justify-center rounded-lg border-2 border-dashed py-10 text-xs">
             Solte um negócio aqui
           </div>
         ) : (
@@ -255,7 +258,7 @@ function StageColumn({
         variant="ghost"
         size="sm"
         onClick={() => onAddDeal(stage.id)}
-        className="mt-3 w-full justify-start border border-dashed border-border bg-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
+        className="border-border text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground mt-3 w-full justify-start border border-dashed bg-transparent"
       >
         <Plus className="mr-1 h-3 w-3" />
         Adicionar negócio
@@ -282,7 +285,7 @@ function DraggableDealCard({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      style={{ opacity: isDragging ? 0.3 : 1, touchAction: "none" }}
+      style={{ opacity: isDragging ? 0.3 : 1, touchAction: 'none' }}
     >
       <DealCard deal={deal} stage={stage} onEdit={onEdit} />
     </div>

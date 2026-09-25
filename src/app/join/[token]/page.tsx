@@ -18,8 +18,7 @@
 //
 // We deliberately do NOT redeem automatically on page load — the
 // invitee should confirm what account/role they're accepting.
-// Auto-redeem would also race with the signup flow returning to
-// this page after email verification.
+// New users return here already authenticated immediately after signup.
 // ============================================================
 
 import { useCallback, useEffect, useState } from 'react';

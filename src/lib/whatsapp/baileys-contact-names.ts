@@ -14,6 +14,8 @@ type ContactNameRecord = Partial<
   >
 >
 
+export type BaileysContactNameSource = 'peer_profile' | 'address_book'
+
 function cleanName(value: string | null | undefined) {
   const cleaned = value?.trim().replace(/\s+/g, ' ')
   return cleaned || null
@@ -29,13 +31,23 @@ function identityKeys(value: string | null | undefined) {
   return keys
 }
 
+export function preferredBaileysContactIdentity(contact: ContactNameRecord) {
+  const addressBookName =
+    cleanName(contact.name) || cleanName(contact.verifiedName)
+  if (addressBookName) {
+    return { name: addressBookName, source: 'address_book' as const }
+  }
+
+  const peerProfileName = cleanName(contact.notify) || cleanName(contact.username)
+  if (peerProfileName) {
+    return { name: peerProfileName, source: 'peer_profile' as const }
+  }
+
+  return null
+}
+
 export function preferredBaileysContactName(contact: ContactNameRecord) {
-  return (
-    cleanName(contact.name) ||
-    cleanName(contact.verifiedName) ||
-    cleanName(contact.notify) ||
-    cleanName(contact.username)
-  )
+  return preferredBaileysContactIdentity(contact)?.name || null
 }
 
 export function indexBaileysContactNames(

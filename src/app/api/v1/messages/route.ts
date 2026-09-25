@@ -104,6 +104,10 @@ export async function POST(request: Request) {
         messageType: type,
         contentText: typeof body.text === 'string' ? body.text : null,
         mediaUrl: typeof body.media_url === 'string' ? body.media_url : null,
+        mediaMimeType:
+          typeof body.media_mime_type === 'string'
+            ? body.media_mime_type
+            : null,
         filename: typeof body.filename === 'string' ? body.filename : null,
         templateName: typeof template?.name === 'string' ? template.name : null,
         templateLanguage:

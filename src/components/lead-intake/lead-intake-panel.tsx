@@ -76,8 +76,8 @@ export function LeadIntakePanel({
       }
       toast.success(
         items.length === 1
-          ? 'Lead enviado ao funil.'
-          : `${items.length} leads enviados ao funil.`
+          ? 'Oportunidade criada no funil.'
+          : `${items.length} oportunidades criadas no funil.`
       );
       await load();
       onQueueChanged?.();
@@ -161,7 +161,7 @@ export function LeadIntakePanel({
               )
             }
           >
-            Classificar {selected.size || ''} em lote
+            Enviar {selected.size || ''} ao funil
           </Button>
         </div>
       </div>
@@ -218,7 +218,7 @@ export function LeadIntakePanel({
                   void classify([{ queueId: item.id, pipelineId }])
                 }
               >
-                Classificar
+                Confirmar
               </Button>
             </div>
           );

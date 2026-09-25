@@ -96,6 +96,7 @@ export async function GET() {
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', ctx.accountId)
+      .eq('is_primary', true)
       .maybeSingle()
 
     if (error) {
@@ -132,6 +133,7 @@ export async function POST(request: Request) {
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', ctx.accountId)
+      .eq('is_primary', true)
       .maybeSingle()
 
     if (existingError) {
@@ -247,6 +249,7 @@ export async function POST(request: Request) {
       const { data, error } = await ctx.supabase
         .from('whatsapp_config')
         .update(row)
+        .eq('id', existingRow.id as string)
         .eq('account_id', ctx.accountId)
         .select('*')
         .single()
@@ -268,6 +271,8 @@ export async function POST(request: Request) {
       .insert({
         account_id: ctx.accountId,
         user_id: ctx.userId,
+        display_name: 'WhatsApp principal',
+        is_primary: true,
         ...row,
       })
       .select('*')

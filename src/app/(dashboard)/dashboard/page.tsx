@@ -4,7 +4,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
-import { MessageSquare, UserPlus, DollarSign, Send } from 'lucide-react';
+import {
+  MessageSquare,
+  UserPlus,
+  DollarSign,
+  Send,
+  BriefcaseBusiness,
+} from 'lucide-react';
 
 import {
   loadActivity,
@@ -28,12 +34,13 @@ import { ConversationsChart } from '@/components/dashboard/conversations-chart';
 import { PipelineDonut } from '@/components/dashboard/pipeline-donut';
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart';
 import { ActivityFeed } from '@/components/dashboard/activity-feed';
-import { LeadIntakeAlertCard } from '@/components/dashboard/lead-intake-alert-card';
+import { UpcomingAppointments } from '@/components/dashboard/upcoming-appointments';
+import { BirthdayReminders } from '@/components/dashboard/birthday-reminders';
 
 type RangeDays = 7 | 30 | 90;
 
 export default function DashboardPage() {
-  const { defaultCurrency } = useAuth();
+  const { defaultCurrency, canEditSettings } = useAuth();
   const [metrics, setMetrics] = useState<MetricsBundle | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
 
@@ -119,10 +126,17 @@ export default function DashboardPage() {
   );
 
   return (
-    <div className="space-y-5">
+    <div className="dashboard-page nova:space-y-6 space-y-5">
       {/* Header */}
-      <div>
-        <h1 className="text-foreground text-2xl font-bold">Painel</h1>
+      <div className="dashboard-hero nova:rounded-3xl nova:border nova:border-white/10 nova:bg-[linear-gradient(125deg,oklch(0.16_0.065_263),oklch(0.23_0.11_264))] nova:px-6 nova:py-7 nova:text-white nova:shadow-[0_28px_80px_-46px_oklch(0.08_0.06_263/0.9)] sm:nova:px-8 relative overflow-hidden">
+        <div className="nova:block pointer-events-none absolute -top-20 -right-16 hidden size-60 rounded-full border border-white/10 shadow-[0_0_80px_oklch(0.62_0.22_264/0.2)]" />
+        <div className="nova:block pointer-events-none absolute right-28 -bottom-24 hidden size-48 rounded-full border border-[oklch(0.78_0.14_82/0.2)]" />
+        <p className="nova:block mb-2 hidden text-[11px] font-semibold tracking-[0.18em] text-[oklch(0.82_0.12_82)] uppercase">
+          Visão geral da operação
+        </p>
+        <h1 className="text-foreground nova:text-3xl nova:text-white text-2xl font-bold">
+          Painel
+        </h1>
         <p className="text-muted-foreground mt-1 text-sm">
           Acompanhe conversas, contatos, negócios, campanhas e automações em
           tempo real.
@@ -130,7 +144,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Metric cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="dashboard-metrics nova:lg:grid-cols-12 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {metricsLoading || !metrics ? (
           Array.from({ length: 4 }).map((_, i) => <SkeletonCard key={i} />)
         ) : (
@@ -162,12 +176,21 @@ export default function DashboardPage() {
                 ),
               }}
             />
-            <MetricCard
-              title="Valor dos negócios abertos"
-              value={formatCurrency(metrics.openDealsValue, defaultCurrency)}
-              icon={DollarSign}
-              subtitle={`${metrics.openDealsCount} negócio${metrics.openDealsCount === 1 ? '' : 's'} aberto${metrics.openDealsCount === 1 ? '' : 's'}`}
-            />
+            {canEditSettings ? (
+              <MetricCard
+                title="Valor dos negócios abertos"
+                value={formatCurrency(metrics.openDealsValue, defaultCurrency)}
+                icon={DollarSign}
+                subtitle={`${metrics.openDealsCount} negócio${metrics.openDealsCount === 1 ? '' : 's'} aberto${metrics.openDealsCount === 1 ? '' : 's'}`}
+              />
+            ) : (
+              <MetricCard
+                title="Negócios abertos"
+                value={metrics.openDealsCount.toLocaleString()}
+                icon={BriefcaseBusiness}
+                subtitle="Oportunidades em andamento"
+              />
+            )}
             <MetricCard
               title="Mensagens enviadas hoje"
               value={metrics.messagesSentToday.current.toLocaleString()}
@@ -190,7 +213,9 @@ export default function DashboardPage() {
       {/* Quick actions */}
       <QuickActions />
 
-      <LeadIntakeAlertCard />
+      <BirthdayReminders />
+
+      <UpcomingAppointments />
 
       {/* Charts row */}
       {/* items-stretch (the grid default) stretches the two columns to
@@ -199,7 +224,7 @@ export default function DashboardPage() {
           stretched height so their rounded borders line up. Without
           this, the pipeline card rendered at its natural (shorter)
           height while the line chart drove the row height. */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+      <div className="dashboard-insights nova:gap-5 grid grid-cols-1 gap-4 lg:grid-cols-5">
         <div className="h-full lg:col-span-3">
           <ConversationsChart
             series={series}
@@ -213,6 +238,7 @@ export default function DashboardPage() {
             data={pipeline}
             loading={pipelineLoading}
             currency={defaultCurrency}
+            showFinancials={canEditSettings}
           />
         </div>
       </div>

@@ -26,6 +26,7 @@ describe('processFirstInboundLead', () => {
       p_conversation_id: 'conversation-id',
       p_message_text: 'Quero saber mais',
       p_owner_user_id: 'owner-id',
+      p_whatsapp_config_id: null,
     })
     expect(result?.action).toBe('queued')
   })

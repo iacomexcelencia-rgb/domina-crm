@@ -6,12 +6,12 @@ Atualizado em: 29/07/2026
 
 Este documento registra o ponto exato de retomada do reposicionamento:
 
-- DOMINA Essencial;
+- assinatura unica DOMINA;
 - Radar com creditos;
 - cobranca Asaas;
 - entrada automatica de leads no funil;
 - retirada de Campanhas, Automacoes, Fluxos e Agentes IA;
-- futuro beta controlado do Mirror com envio.
+- conexoes de WhatsApp conforme a modalidade configurada.
 
 O trabalho esta parcialmente implementado no checkout local. A migration nova
 FOI aplicada e validada no Supabase de producao em 29/07/2026. O conjunto de
@@ -32,19 +32,17 @@ bateria completa de testes e seguir o procedimento canonico de publicacao.
 - Railway hospeda somente o worker persistente do DOMINA Mirror.
 - Vercel hospeda somente o CRM Next.js.
 
-A conta da Fabrica de Mentores esta em uso real. Preservar contatos, funis,
+A conta principal esta em uso real. Preservar contatos, funis,
 conversas, configuracao e sessao do Mirror durante todo o rollout.
 
 ## Produto aprovado
 
 ### Planos
 
-- DOMINA Essencial: R$ 37,99 por mes, ate 3 usuarios, Radar e Mirror somente
-  leitura.
-- DOMINA Completo: R$ 47,99 por mes, com envio e recebimento pelo Mirror.
-- O Completo deve aparecer como beta controlado e nao possuir checkout publico
-  para contas nao autorizadas.
-- Trial: 14 dias, sem cartao, com 100 leads validos do Radar uma unica vez.
+- DOMINA CRM: assinatura unica de R$ 79,90 por mes, com ate 3 usuarios, CRM,
+  Radar, funis e WhatsApp conforme a conexao configurada.
+- Novos cadastros exigem assinatura; nao existe mais trial gratuito.
+- Acessos temporarios ja concedidos sao preservados ate a data atual de fim.
 - Assinante ativo: 20 creditos gratuitos por ciclo mensal, sem acumulacao.
 - Pacotes Radar:
   - 100 creditos por R$ 19,90;
@@ -80,10 +78,10 @@ Inclui:
   - `lead_intake_enabled`;
   - `mirror_send_enabled`;
   - `mirror_send_beta_enabled`;
-- trial futuro de 14 dias;
+- compatibilidade com acessos temporarios antigos;
 - pedidos e eventos idempotentes de billing;
 - livro-razao, lotes, reservas e consumo FIFO de creditos do Radar;
-- concessao unica de 100 creditos no trial;
+- concessao mensal de creditos somente apos assinatura ativa;
 - concessao mensal de 20 creditos sem carregar o saldo mensal anterior;
 - pacotes com validade de 12 meses;
 - etapa de entrada configuravel por funil;
@@ -94,7 +92,7 @@ Regra de seguranca:
 
 - flags novas ficam desligadas para contas ja existentes;
 - novas contas recebem os recursos novos conforme os defaults da migration;
-- isso evita mudar silenciosamente a conta da Fabrica de Mentores.
+- isso evita mudar silenciosamente contas existentes em producao.
 
 Aplicacao em producao:
 
@@ -159,7 +157,7 @@ Concluido localmente em 2026-07-29:
 - tela de checkout para Essencial e pacotes Radar;
 - Pix, boleto e cartao na interface;
 - Completo continua fora do checkout publico;
-- painel de assinatura corrigido para trial de 14 dias;
+- painel de assinatura preparado para assinatura direta;
 - extrato de creditos disponivel no Radar.
 
 Ainda falta:
@@ -213,7 +211,7 @@ Arquivos:
 Implementado:
 
 - landing reposicionada para organizacao comercial, Radar, funis e WhatsApp;
-- precos, trial e pacotes apresentados;
+- preco unico e pacotes apresentados;
 - Completo identificado como beta;
 - Campanhas, Automacoes, Fluxos e Agentes IA removidos da barra lateral.
 
@@ -337,13 +335,13 @@ Pendencias:
   varios funis e retorno antes/depois de 30 dias;
 - executar teste visual autenticado do card, modal e pagina.
 
-### 8. DOMINA Mirror Completo
+### 8. DOMINA Mirror
 
 Ainda nao foi iniciado nesta rodada.
 
 Regra aprovada:
 
-- manter o worker atual da Fabrica de Mentores intocado;
+- manter o worker principal atual intocado;
 - criar worker Railway separado, volume separado e sessoes separadas;
 - liberar envio apenas para conta de teste com as flags de beta;
 - homologar texto, midia, documentos, falha, confirmacao, reconexao,
@@ -397,10 +395,10 @@ A pagina publica foi reposicionada para abrir com o DOMINA Radar e a promessa
 de prospeccao continua, mantendo a oferta comercial transparente:
 
 - destaque principal para "Leads infinitos para prospectar";
-- 100 leads validos gratuitos no cadastro e 14 dias sem cartao;
+- contratacao direta pelo plano unico de R$ 79,90 por mes;
 - explicacao de que apenas lead novo, valido e com telefone consome credito;
 - fluxo Radar -> contato -> WhatsApp -> funil;
-- Essencial por R$ 37,99/mes e Completo por R$ 47,99/mes em beta controlado;
+- assinatura unica do DOMINA por R$ 79,90/mes;
 - pacotes Radar de 100 por R$ 19,90, 300 por R$ 49,90 e 1.000 por R$ 129,90.
 
 Publicacao canonica:
@@ -408,7 +406,7 @@ Publicacao canonica:
 - deployment `dpl_4f4bwt6UUan93H5kgG3FZLC6y9oh`;
 - status Vercel `Ready`;
 - alias oficial `https://dominacrm.vercel.app`;
-- titulo, H1, preco e oferta de 100 leads confirmados no dominio oficial;
+- titulo, H1 e preco confirmados no dominio oficial;
 - nenhuma falha de console ou overlay no navegador;
 - build local e build Vercel concluidos com 74 paginas.
 
@@ -448,7 +446,7 @@ Tambem executar testes visuais e funcionais de:
    `20260728120000`.
 9. Ativar flags primeiro numa conta de teste.
 10. Executar teste visual autenticado de `/dashboard` e `/lead-intake`.
-11. Fazer smoke test sem alterar a Fabrica de Mentores.
+11. Fazer smoke test sem alterar a conta principal em producao.
 12. CONCLUIDO em 29/07: publicado pelo script canonico e validado em `Ready`.
 13. Ativar recursos em contas existentes de forma deliberada, nunca em massa.
 
@@ -494,7 +492,7 @@ Depois:
 O reposicionamento so pode ser considerado concluido quando:
 
 - migration aplicada e validada;
-- trial concede exatamente 100 uma unica vez;
+- novos cadastros nascem aguardando assinatura e sem creditos gratuitos;
 - ciclo ativo concede 20 sem acumulacao;
 - duplicados e telefones invalidos nao consomem;
 - pacote pago concede saldo uma unica vez;
@@ -503,6 +501,6 @@ O reposicionamento so pode ser considerado concluido quando:
 - um funil cria oportunidade automaticamente;
 - varios funis criam uma unica pendencia;
 - classificacao individual e em lote e idempotente;
-- Fabrica de Mentores e Mirror atual continuam funcionando;
+- a conta principal e o Mirror atual continuam funcionando;
 - typecheck, lint, testes, build e smoke tests passam;
 - producao fica `Ready` no dominio oficial.

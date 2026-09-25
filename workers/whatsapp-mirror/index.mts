@@ -7,27 +7,44 @@ import { createClient } from '@supabase/supabase-js';
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
+  type Contact,
   type ConnectionState,
+  type GroupMetadata,
   type WAMessage,
 } from '@whiskeysockets/baileys';
 import P from 'pino';
 import QRCode from 'qrcode';
 import {
   indexBaileysContactNames,
+  preferredBaileysContactIdentity,
   resolveBaileysContactName,
 } from '../../src/lib/whatsapp/baileys-contact-names.ts';
-import { resolveBaileysPeerPhone } from '../../src/lib/whatsapp/baileys-identity.ts';
+import {
+  phoneFromBaileysJid,
+  resolveBaileysPeerPhone,
+} from '../../src/lib/whatsapp/baileys-identity.ts';
 import {
   mirrorDisconnectRequiresPairing,
   mirrorReconnectDelayMs,
 } from '../../src/lib/whatsapp/mirror-reconnect-policy.ts';
+import {
+  MirrorRecipientError,
+  resolveMirrorRecipientJid,
+} from '../../src/lib/whatsapp/mirror-recipient.ts';
+import {
+  isWhatsAppGroupJid,
+  sanitizeGroupFilename,
+} from '../../src/lib/whatsapp/group-safety.ts';
+import { buildBaileysOutboundContent } from '../../src/lib/whatsapp/mirror-outbound-content.ts';
 
 type MirrorConfig = {
   id: string;
   account_id: string;
   user_id: string;
+  session_storage_key: string;
   provider_status: string;
   provider_desired_state: 'connected' | 'disconnected';
   provider_session_generation: number | string;
@@ -35,9 +52,40 @@ type MirrorConfig = {
   provider_connection_started_at: string | null;
 };
 
+type MirrorOutboundJob = {
+  id: string;
+  account_id: string;
+  whatsapp_config_id: string | null;
+  conversation_id: string;
+  message_id: string;
+  recipient_phone: string;
+  content_type: 'text' | 'image' | 'document' | 'audio';
+  content_text: string | null;
+  media_url: string | null;
+  media_mime_type: string | null;
+  media_filename: string | null;
+  attempts: number | string;
+};
+
+type MirrorGroupOutboundJob = {
+  id: string;
+  account_id: string;
+  whatsapp_config_id: string;
+  group_id: string;
+  message_id: string;
+  group_jid: string;
+  content_type: 'text' | 'image' | 'document' | 'audio';
+  content_text: string | null;
+  media_url: string | null;
+  media_mime_type: string | null;
+  media_filename: string | null;
+  attempts: number | string;
+};
+
 type MirrorSession = {
   accountId: string;
   configId: string;
+  sessionStorageKey: string;
   generation: number;
   socket: ReturnType<typeof makeWASocket>;
   connected: boolean;
@@ -51,6 +99,8 @@ type MirrorSession = {
   qrExpiryTimeout: ReturnType<typeof setTimeout> | null;
   contactNames: Map<string, string>;
   providerAccountName: string | null;
+  crmOutboundMessageIds: Set<string>;
+  groupMetadata: Map<string, GroupMetadata>;
 };
 
 type StopMode = 'restart' | 'logout';
@@ -64,6 +114,8 @@ type ReconnectState = {
 const QR_TTL_MS = 60_000;
 const CONNECTION_TIMEOUT_MS = 90_000;
 const SOCKET_STOP_TIMEOUT_MS = 10_000;
+const MIRROR_MEDIA_BUCKET = 'whatsapp-mirror-media';
+const MAX_MIRROR_MEDIA_BYTES = 30 * 1024 * 1024;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -137,7 +189,7 @@ async function fetchMirrorConfigs(): Promise<MirrorConfig[]> {
   const { data, error } = await supabase
     .from('whatsapp_config')
     .select(
-      'id, account_id, user_id, provider_status, provider_desired_state, provider_session_generation, provider_session_clear_requested, provider_connection_started_at'
+      'id, account_id, user_id, session_storage_key, provider_status, provider_desired_state, provider_session_generation, provider_session_clear_requested, provider_connection_started_at'
     )
     .eq('provider', 'baileys');
 
@@ -148,31 +200,295 @@ async function fetchMirrorConfigs(): Promise<MirrorConfig[]> {
   return (data || []) as MirrorConfig[];
 }
 
-function accountSessionPath(accountId: string) {
+async function fetchQueuedOutboundJobs(): Promise<MirrorOutboundJob[]> {
+  const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+  await supabase
+    .from('mirror_outbound_jobs')
+    .update({ status: 'queued', claimed_at: null })
+    .eq('status', 'processing')
+    .lt('claimed_at', staleBefore);
+
+  const { data, error } = await supabase
+    .from('mirror_outbound_jobs')
+    .select(
+      'id, account_id, whatsapp_config_id, conversation_id, message_id, recipient_phone, content_text, attempts, content_type, media_url, media_mime_type, media_filename'
+    )
+    .eq('status', 'queued')
+    .order('created_at', { ascending: true })
+    .limit(25);
+
+  if (error) {
+    throw new Error(`Falha ao carregar envios do Mirror: ${error.message}`);
+  }
+
+  return (data || []) as MirrorOutboundJob[];
+}
+
+async function processOutboundJobs() {
+  const jobs = await fetchQueuedOutboundJobs();
+  for (const job of jobs) {
+    const session = job.whatsapp_config_id
+      ? sessions.get(job.whatsapp_config_id)
+      : [...sessions.values()].find(
+          (candidate) =>
+            candidate.accountId === job.account_id && candidate.connected
+        );
+    if (!session || !isCurrentSession(session) || !session.connected) continue;
+
+    const attempt = Number(job.attempts || 0) + 1;
+    const { data: claimed, error: claimError } = await supabase
+      .from('mirror_outbound_jobs')
+      .update({
+        status: 'processing',
+        attempts: attempt,
+        claimed_at: new Date().toISOString(),
+        last_error: null,
+      })
+      .eq('id', job.id)
+      .eq('status', 'queued')
+      .select('id')
+      .maybeSingle();
+
+    if (claimError) {
+      logger.error(
+        { error: claimError, jobId: job.id },
+        'failed to claim Mirror outbound job'
+      );
+      continue;
+    }
+    if (!claimed) continue;
+
+    try {
+      const recipientJid = await resolveMirrorRecipientJid(
+        job.recipient_phone,
+        session.socket.onWhatsApp
+      );
+
+      const sent = await session.socket.sendMessage(
+        recipientJid,
+        buildBaileysOutboundContent(job)
+      );
+      const providerMessageId = sent?.key?.id;
+      if (!providerMessageId) {
+        throw new Error('O WhatsApp nao retornou o identificador da mensagem.');
+      }
+
+      session.crmOutboundMessageIds.add(providerMessageId);
+
+      const { error: messageError } = await supabase
+        .from('messages')
+        .update({
+          message_id: providerMessageId,
+          status: 'sent',
+          provider: 'baileys',
+          provider_direction: 'crm_outbound',
+        })
+        .eq('id', job.message_id)
+        .eq('conversation_id', job.conversation_id);
+      if (messageError) throw messageError;
+
+      const { error: completeError } = await supabase
+        .from('mirror_outbound_jobs')
+        .update({
+          status: 'sent',
+          provider_message_id: providerMessageId,
+          completed_at: new Date().toISOString(),
+          last_error: null,
+        })
+        .eq('id', job.id);
+      if (completeError) throw completeError;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Falha desconhecida no envio.';
+      const permanentlyFailed =
+        error instanceof MirrorRecipientError || attempt >= 3;
+
+      await supabase
+        .from('mirror_outbound_jobs')
+        .update({
+          status: permanentlyFailed ? 'failed' : 'queued',
+          claimed_at: null,
+          completed_at: permanentlyFailed ? new Date().toISOString() : null,
+          last_error: errorMessage.slice(0, 500),
+        })
+        .eq('id', job.id);
+
+      if (permanentlyFailed) {
+        await supabase
+          .from('messages')
+          .update({ status: 'failed' })
+          .eq('id', job.message_id);
+      }
+
+      logger.error(
+        { error, jobId: job.id, accountId: job.account_id, attempt },
+        'DOMINA Mirror outbound send failed'
+      );
+    }
+  }
+}
+
+async function fetchQueuedGroupOutboundJobs(): Promise<
+  MirrorGroupOutboundJob[]
+> {
+  const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+  await supabase
+    .from('mirror_group_outbound_jobs')
+    .update({ status: 'queued', claimed_at: null })
+    .eq('status', 'processing')
+    .lt('claimed_at', staleBefore);
+
+  const { data, error } = await supabase
+    .from('mirror_group_outbound_jobs')
+    .select(
+      'id, account_id, whatsapp_config_id, group_id, message_id, group_jid, content_text, attempts, content_type, media_url, media_mime_type, media_filename'
+    )
+    .eq('status', 'queued')
+    .order('created_at', { ascending: true })
+    .limit(25);
+
+  if (error) {
+    throw new Error(`Falha ao carregar envios de grupos: ${error.message}`);
+  }
+  return (data || []) as MirrorGroupOutboundJob[];
+}
+
+async function processGroupOutboundJobs() {
+  const jobs = await fetchQueuedGroupOutboundJobs();
+  for (const job of jobs) {
+    const session = sessions.get(job.whatsapp_config_id);
+    if (!session || !isCurrentSession(session) || !session.connected) continue;
+
+    const attempt = Number(job.attempts || 0) + 1;
+    const { data: claimed } = await supabase
+      .from('mirror_group_outbound_jobs')
+      .update({
+        status: 'processing',
+        attempts: attempt,
+        claimed_at: new Date().toISOString(),
+        last_error: null,
+      })
+      .eq('id', job.id)
+      .eq('status', 'queued')
+      .select('id')
+      .maybeSingle();
+    if (!claimed) continue;
+
+    try {
+      const { data: group } = await supabase
+        .from('whatsapp_groups')
+        .select('id, account_id, whatsapp_config_id, group_jid, is_enabled')
+        .eq('id', job.group_id)
+        .eq('account_id', job.account_id)
+        .eq('whatsapp_config_id', job.whatsapp_config_id)
+        .eq('group_jid', job.group_jid)
+        .maybeSingle();
+      if (!group?.is_enabled || !isWhatsAppGroupJid(group.group_jid)) {
+        throw new Error(
+          'Grupo indisponivel ou nao habilitado para envio manual.'
+        );
+      }
+
+      const sent = await session.socket.sendMessage(
+        group.group_jid,
+        buildBaileysOutboundContent(job)
+      );
+      const providerMessageId = sent?.key?.id;
+      if (!providerMessageId) {
+        throw new Error('O WhatsApp nao confirmou o envio ao grupo.');
+      }
+      session.crmOutboundMessageIds.add(providerMessageId);
+
+      const { error: messageError } = await supabase
+        .from('whatsapp_group_messages')
+        .update({
+          provider_message_id: providerMessageId,
+          status: 'sent',
+        })
+        .eq('id', job.message_id)
+        .eq('group_id', job.group_id);
+      if (messageError) throw messageError;
+
+      const { error: jobError } = await supabase
+        .from('mirror_group_outbound_jobs')
+        .update({
+          status: 'sent',
+          provider_message_id: providerMessageId,
+          completed_at: new Date().toISOString(),
+          last_error: null,
+        })
+        .eq('id', job.id);
+      if (jobError) throw jobError;
+
+      await supabase
+        .from('whatsapp_groups')
+        .update({
+          last_message_text:
+            job.content_text ||
+            (job.content_type === 'audio'
+              ? '[Audio]'
+              : job.content_type === 'document'
+                ? `[Documento${job.media_filename ? `: ${job.media_filename}` : ''}]`
+                : '[Imagem]'),
+          last_message_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', job.group_id);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Falha desconhecida no envio.';
+      const permanentlyFailed = attempt >= 3;
+      await supabase
+        .from('mirror_group_outbound_jobs')
+        .update({
+          status: permanentlyFailed ? 'failed' : 'queued',
+          claimed_at: null,
+          completed_at: permanentlyFailed ? new Date().toISOString() : null,
+          last_error: errorMessage.slice(0, 500),
+        })
+        .eq('id', job.id);
+      if (permanentlyFailed) {
+        await supabase
+          .from('whatsapp_group_messages')
+          .update({ status: 'failed' })
+          .eq('id', job.message_id);
+      }
+      logger.error(
+        { error, jobId: job.id, accountId: job.account_id, attempt },
+        'DOMINA Mirror group send failed'
+      );
+    }
+  }
+}
+
+function sessionStoragePath(sessionStorageKey: string) {
   const root = path.resolve(sessionRoot);
-  const target = path.resolve(root, accountId);
+  const target = path.resolve(root, sessionStorageKey);
   if (!target.startsWith(`${root}${path.sep}`)) {
     throw new Error(
-      'Identificador de conta invalido para o armazenamento Mirror.'
+      'Identificador de sessao invalido para o armazenamento Mirror.'
     );
   }
   return target;
 }
 
-async function clearAuthState(accountId: string) {
-  await rm(accountSessionPath(accountId), { recursive: true, force: true });
+async function clearAuthState(sessionStorageKey: string) {
+  await rm(sessionStoragePath(sessionStorageKey), {
+    recursive: true,
+    force: true,
+  });
 }
 
-async function hasRegisteredAuthState(accountId: string) {
+async function hasRegisteredAuthState(sessionStorageKey: string) {
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
     const { state } = await useMultiFileAuthState(
-      accountSessionPath(accountId)
+      sessionStoragePath(sessionStorageKey)
     );
     return Boolean(state.creds.registered);
   } catch (error) {
     logger.warn(
-      { error, accountId },
+      { error, sessionStorageKey },
       'failed to inspect persisted Baileys credentials'
     );
     return false;
@@ -191,28 +507,28 @@ async function getLatestBaileysVersion() {
 }
 
 function isCurrentSession(session: MirrorSession) {
-  return !session.stopped && sessions.get(session.accountId) === session;
+  return !session.stopped && sessions.get(session.configId) === session;
 }
 
-function clearReconnectState(accountId: string) {
-  reconnectStates.delete(accountId);
+function clearReconnectState(configId: string) {
+  reconnectStates.delete(configId);
 }
 
-function scheduleReconnect(accountId: string, generation: number) {
-  const previous = reconnectStates.get(accountId);
+function scheduleReconnect(configId: string, generation: number) {
+  const previous = reconnectStates.get(configId);
   const previousAttempt =
     previous?.generation === generation ? previous.attempt : 0;
   const attempt = previousAttempt + 1;
   const delayMs = mirrorReconnectDelayMs(attempt);
   const nextAttemptAt = Date.now() + delayMs;
-  reconnectStates.set(accountId, { generation, attempt, nextAttemptAt });
+  reconnectStates.set(configId, { generation, attempt, nextAttemptAt });
   return { attempt, delayMs, nextAttemptAt };
 }
 
-function reconnectIsDue(accountId: string, generation: number) {
-  const state = reconnectStates.get(accountId);
+function reconnectIsDue(configId: string, generation: number) {
+  const state = reconnectStates.get(configId);
   if (!state || state.generation !== generation) {
-    clearReconnectState(accountId);
+    clearReconnectState(configId);
     return true;
   }
   return state.nextAttemptAt <= Date.now();
@@ -249,17 +565,17 @@ async function stopRuntimeSession(
   clearAuth: boolean
 ) {
   if (session.stopped) {
-    const current = sessions.get(session.accountId);
+    const current = sessions.get(session.configId);
     if (clearAuth && (!current || current === session)) {
-      await clearAuthState(session.accountId);
+      await clearAuthState(session.sessionStorageKey);
     }
     return;
   }
 
   session.stopped = true;
   cancelSessionTimers(session);
-  if (sessions.get(session.accountId) === session) {
-    sessions.delete(session.accountId);
+  if (sessions.get(session.configId) === session) {
+    sessions.delete(session.configId);
   }
 
   try {
@@ -286,7 +602,7 @@ async function stopRuntimeSession(
     }
   }
 
-  if (clearAuth) await clearAuthState(session.accountId);
+  if (clearAuth) await clearAuthState(session.sessionStorageKey);
 }
 
 function connectionStartedAt(config: MirrorConfig) {
@@ -315,7 +631,7 @@ async function handleConnectionTimeout(session: MirrorSession) {
   const clearPartialAuth = !session.hadRegisteredCredentials;
   await stopRuntimeSession(session, 'restart', clearPartialAuth);
   if (session.hadRegisteredCredentials) {
-    const retry = scheduleReconnect(session.accountId, session.generation);
+    const retry = scheduleReconnect(session.configId, session.generation);
     await updateConfig(session.configId, session.generation, {
       provider_status: 'connecting',
       provider_qr_code: null,
@@ -345,10 +661,10 @@ async function handleConnectionTimeout(session: MirrorSession) {
 
 async function startSession(config: MirrorConfig) {
   const generation = generationOf(config);
-  const existing = sessions.get(config.account_id);
+  const existing = sessions.get(config.id);
   if (existing?.generation === generation && isCurrentSession(existing)) return;
 
-  const authPath = accountSessionPath(config.account_id);
+  const authPath = sessionStoragePath(config.session_storage_key);
   // eslint-disable-next-line react-hooks/rules-of-hooks -- Baileys uses this name for its auth-state helper; this is not a React hook.
   const authState = await useMultiFileAuthState(authPath);
   const { state, saveCreds } = authState;
@@ -388,7 +704,8 @@ async function startSession(config: MirrorConfig) {
     );
   } catch (error) {
     latestVersionPromise = null;
-    if (!state.creds.registered) await clearAuthState(config.account_id);
+    if (!state.creds.registered)
+      await clearAuthState(config.session_storage_key);
     throw error;
   }
 
@@ -404,6 +721,7 @@ async function startSession(config: MirrorConfig) {
   const session: MirrorSession = {
     accountId: config.account_id,
     configId: config.id,
+    sessionStorageKey: config.session_storage_key,
     generation,
     socket,
     connected: false,
@@ -421,8 +739,10 @@ async function startSession(config: MirrorConfig) {
       state.creds.me?.verifiedName?.trim() ||
       state.creds.me?.notify?.trim() ||
       null,
+    crmOutboundMessageIds: new Set<string>(),
+    groupMetadata: new Map<string, GroupMetadata>(),
   };
-  sessions.set(config.account_id, session);
+  sessions.set(config.id, session);
 
   const remainingConnectionMs = Math.max(
     0,
@@ -492,12 +812,129 @@ async function startSession(config: MirrorConfig) {
   socket.ev.on('contacts.upsert', (contacts) => {
     if (!isCurrentSession(session)) return;
     indexBaileysContactNames(session.contactNames, contacts);
+    void deliverContactNameUpdates(config, session, contacts).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to synchronize mirrored contact names'
+      );
+    });
   });
 
   socket.ev.on('contacts.update', (contacts) => {
     if (!isCurrentSession(session)) return;
     indexBaileysContactNames(session.contactNames, contacts);
+    void deliverContactNameUpdates(config, session, contacts).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to synchronize mirrored contact names'
+      );
+    });
   });
+
+  socket.ev.on('groups.upsert', (groups) => {
+    if (!isCurrentSession(session)) return;
+    for (const group of groups) session.groupMetadata.set(group.id, group);
+    void deliverGroups(config, groups).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to synchronize WhatsApp groups'
+      );
+    });
+  });
+
+  socket.ev.on('groups.update', (updates) => {
+    if (!isCurrentSession(session)) return;
+    const groups = updates.flatMap((update) => {
+      if (!update.id) return [];
+      const cached = session.groupMetadata.get(update.id);
+      if (!cached) return [];
+      const merged = { ...cached, ...update, id: update.id } as GroupMetadata;
+      session.groupMetadata.set(merged.id, merged);
+      return [merged];
+    });
+    if (groups.length === 0) return;
+    void deliverGroups(config, groups).catch((error) => {
+      logger.error(
+        { error, accountId: session.accountId, generation },
+        'failed to refresh WhatsApp group metadata'
+      );
+    });
+  });
+}
+
+async function resolveContactPhone(
+  session: MirrorSession,
+  contact: Partial<Contact>
+) {
+  for (const candidate of [contact.phoneNumber, contact.id, contact.lid]) {
+    const phone = phoneFromBaileysJid(candidate);
+    if (phone) return phone;
+  }
+
+  const lid = [contact.lid, contact.id].find(
+    (candidate) =>
+      candidate?.endsWith('@lid') || candidate?.endsWith('@hosted.lid')
+  );
+  if (!lid) return null;
+
+  const mappedJid =
+    await session.socket.signalRepository.lidMapping.getPNForLID(lid);
+  return phoneFromBaileysJid(mappedJid);
+}
+
+async function deliverContactNameUpdates(
+  config: MirrorConfig,
+  session: MirrorSession,
+  contacts: Partial<Contact>[]
+) {
+  const updates = [];
+  for (const contact of contacts) {
+    const identity = preferredBaileysContactIdentity(contact);
+    if (!identity) continue;
+
+    const phone = await resolveContactPhone(session, contact);
+    if (!phone) continue;
+
+    updates.push({
+      accountId: config.account_id,
+      whatsappConfigId: config.id,
+      phone,
+      contactName: identity.name,
+      contactNameSource: identity.source,
+      providerAccountName: session.providerAccountName,
+    });
+  }
+
+  if (updates.length === 0) return;
+  await deliverPayload({ contacts: updates });
+}
+
+function normalizedGroup(config: MirrorConfig, group: GroupMetadata) {
+  return {
+    accountId: config.account_id,
+    whatsappConfigId: config.id,
+    groupJid: group.id,
+    subject: group.subject || 'Grupo sem nome',
+    description: group.desc || null,
+    participantCount: group.size ?? group.participants?.length ?? 0,
+    isAnnouncement: Boolean(group.announce),
+  };
+}
+
+async function deliverGroups(config: MirrorConfig, groups: GroupMetadata[]) {
+  const normalized = groups
+    .filter((group) => isWhatsAppGroupJid(group.id))
+    .map((group) => normalizedGroup(config, group));
+  for (let index = 0; index < normalized.length; index += 50) {
+    await deliverPayload({ groups: normalized.slice(index, index + 50) });
+  }
+}
+
+async function syncAllGroups(config: MirrorConfig, session: MirrorSession) {
+  const groups = await session.socket.groupFetchAllParticipating();
+  const values = Object.values(groups);
+  for (const group of values) session.groupMetadata.set(group.id, group);
+  await deliverGroups(config, values);
 }
 
 async function handleConnectionUpdate(
@@ -583,7 +1020,7 @@ async function handleConnectionUpdate(
   if (update.connection === 'open') {
     session.connected = true;
     session.hadRegisteredCredentials = true;
-    clearReconnectState(session.accountId);
+    clearReconnectState(session.configId);
     session.providerAccountName =
       session.socket.user?.name?.trim() ||
       session.socket.user?.verifiedName?.trim() ||
@@ -607,7 +1044,20 @@ async function handleConnectionUpdate(
       connected_at: new Date().toISOString(),
       provider_mode: 'mirror',
     });
-    if (!accepted) await stopRuntimeSession(session, 'restart', false);
+    if (!accepted) {
+      await stopRuntimeSession(session, 'restart', false);
+    } else {
+      void syncAllGroups(config, session).catch((error) => {
+        logger.error(
+          {
+            error,
+            accountId: session.accountId,
+            generation: session.generation,
+          },
+          'failed to discover WhatsApp groups after connection'
+        );
+      });
+    }
   }
 
   if (update.connection === 'close') {
@@ -638,13 +1088,13 @@ async function handleConnectionUpdate(
 
     session.stopped = true;
     cancelSessionTimers(session);
-    if (sessions.get(config.account_id) === session) {
-      sessions.delete(config.account_id);
+    if (sessions.get(config.id) === session) {
+      sessions.delete(config.id);
     }
 
     if (requiresPairing) {
-      clearReconnectState(config.account_id);
-      await clearAuthState(config.account_id);
+      clearReconnectState(config.id);
+      await clearAuthState(config.session_storage_key);
     }
 
     const reconnectStartedAt = restartRequired
@@ -692,7 +1142,7 @@ async function handleConnectionUpdate(
         provider_connection_started_at: reconnectStartedAt.toISOString(),
       });
     } else if (accepted && !requiresPairing && !shuttingDown) {
-      const retry = scheduleReconnect(config.account_id, session.generation);
+      const retry = scheduleReconnect(config.id, session.generation);
       logger.info(
         {
           accountId: config.account_id,
@@ -726,7 +1176,11 @@ async function handleMessages(
     if (!isCurrentSession(session)) return;
     const normalized = await normalizeBaileysMessage(config, session, message);
     if (!normalized || !isCurrentSession(session)) continue;
-    await deliverMessage(normalized);
+    if (isWhatsAppGroupJid(message.key.remoteJid)) {
+      await deliverPayload({ groupMessage: normalized });
+    } else {
+      await deliverMessage(normalized);
+    }
   }
 }
 
@@ -736,12 +1190,12 @@ async function normalizeBaileysMessage(
   message: WAMessage
 ) {
   const remoteJid = message.key.remoteJid || '';
-  if (
-    !remoteJid ||
-    remoteJid === 'status@broadcast' ||
-    remoteJid.endsWith('@g.us')
-  ) {
+  if (!remoteJid || remoteJid === 'status@broadcast') {
     return null;
+  }
+
+  if (isWhatsAppGroupJid(remoteJid)) {
+    return normalizeBaileysGroupMessage(config, session, message, remoteJid);
   }
 
   const peerPhone = await resolveBaileysPeerPhone(message.key, (lid) =>
@@ -764,8 +1218,22 @@ async function normalizeBaileysMessage(
 
   const type = inferContentType(messageObject);
   const text = extractText(messageObject);
+  const media = await persistMirrorMedia(
+    config,
+    session,
+    message,
+    type,
+    'direct'
+  );
   const timestamp = Number(message.messageTimestamp || Date.now());
   const fromMe = Boolean(message.key.fromMe);
+  if (
+    fromMe &&
+    message.key.id &&
+    session.crmOutboundMessageIds.delete(message.key.id)
+  ) {
+    return null;
+  }
   const addressBookName = resolveBaileysContactName(
     session.contactNames,
     message.key,
@@ -780,6 +1248,7 @@ async function normalizeBaileysMessage(
     providerMode: 'mirror',
     direction: fromMe ? 'phone_outbound' : 'customer_inbound',
     accountId: config.account_id,
+    whatsappConfigId: config.id,
     configOwnerUserId: config.user_id,
     providerMessageId: message.key.id || `baileys-${Date.now()}`,
     from: peerPhone,
@@ -799,7 +1268,13 @@ async function normalizeBaileysMessage(
     timestamp,
     type,
     text,
-    mediaUrl: null,
+    mediaUrl: media
+      ? `/api/whatsapp/mirror-media/${encodeURIComponent(message.key.id || '')}`
+      : null,
+    mediaStoragePath: media?.path || null,
+    mediaMimeType: media?.mimeType || null,
+    mediaFilename: media?.filename || null,
+    mediaSizeBytes: media?.sizeBytes || null,
     raw: {
       key: message.key,
       pushName: message.pushName,
@@ -807,6 +1282,182 @@ async function normalizeBaileysMessage(
       message,
     },
   };
+}
+
+async function normalizeBaileysGroupMessage(
+  config: MirrorConfig,
+  session: MirrorSession,
+  message: WAMessage,
+  groupJid: string
+) {
+  const messageObject = unwrapMessage(message.message);
+  if (!messageObject) return null;
+
+  const fromMe = Boolean(message.key.fromMe);
+  if (
+    fromMe &&
+    message.key.id &&
+    session.crmOutboundMessageIds.delete(message.key.id)
+  ) {
+    return null;
+  }
+
+  let group = session.groupMetadata.get(groupJid);
+  if (!group) {
+    group = await session.socket.groupMetadata(groupJid);
+    session.groupMetadata.set(groupJid, group);
+    await deliverGroups(config, [group]);
+  }
+
+  const { data: enabledGroup } = await supabase
+    .from('whatsapp_groups')
+    .select('is_enabled')
+    .eq('account_id', config.account_id)
+    .eq('whatsapp_config_id', config.id)
+    .eq('group_jid', groupJid)
+    .maybeSingle();
+  if (!enabledGroup?.is_enabled) return null;
+
+  const senderPhone = await resolveBaileysPeerPhone(message.key, (lid) =>
+    session.socket.signalRepository.lidMapping.getPNForLID(lid)
+  );
+  const senderJid =
+    message.key.participantAlt || message.key.participant || null;
+  const type = inferContentType(messageObject);
+  const media = await persistMirrorMedia(
+    config,
+    session,
+    message,
+    type,
+    `groups/${groupJid.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+  );
+
+  return {
+    ...normalizedGroup(config, group),
+    providerMessageId: message.key.id || `baileys-group-${Date.now()}`,
+    direction: fromMe ? 'phone_outbound' : 'participant_inbound',
+    senderJid,
+    senderPhone,
+    senderName:
+      message.pushName?.trim() ||
+      (senderPhone
+        ? resolveBaileysContactName(
+            session.contactNames,
+            message.key,
+            senderPhone
+          )
+        : null),
+    timestamp: Number(message.messageTimestamp || Date.now()),
+    type,
+    text: extractText(messageObject),
+    mediaStoragePath: media?.path || null,
+    mediaMimeType: media?.mimeType || null,
+    mediaFilename: media?.filename || null,
+    mediaSizeBytes: media?.sizeBytes || null,
+    raw: {
+      key: message.key,
+      pushName: message.pushName,
+      messageTimestamp: message.messageTimestamp,
+    },
+  };
+}
+
+async function persistMirrorMedia(
+  config: MirrorConfig,
+  session: MirrorSession,
+  message: WAMessage,
+  type: string,
+  scope: string
+) {
+  if (type !== 'document' && type !== 'audio') return null;
+  try {
+    const metadata = mediaMetadata(message.message, type, message.key.id);
+    if (metadata.declaredSize > MAX_MIRROR_MEDIA_BYTES) {
+      logger.warn(
+        { accountId: config.account_id, messageId: message.key.id, type },
+        'skipping oversized Mirror media'
+      );
+      return null;
+    }
+
+    const buffer = await downloadMediaMessage(
+      message,
+      'buffer',
+      {},
+      {
+        logger,
+        reuploadRequest: session.socket.updateMediaMessage,
+      }
+    );
+    if (buffer.byteLength > MAX_MIRROR_MEDIA_BYTES) {
+      logger.warn(
+        { accountId: config.account_id, messageId: message.key.id, type },
+        'skipping downloaded Mirror media above the 30 MB limit'
+      );
+      return null;
+    }
+
+    const messageId = (message.key.id || `media-${Date.now()}`).replace(
+      /[^a-zA-Z0-9._-]/g,
+      '_'
+    );
+    const path = `${config.account_id}/${config.id}/${scope}/${messageId}/${metadata.filename}`;
+    const { error } = await supabase.storage
+      .from(MIRROR_MEDIA_BUCKET)
+      .upload(path, buffer, {
+        contentType: metadata.mimeType,
+        upsert: true,
+      });
+    if (error) {
+      throw new Error(`Falha ao guardar anexo do WhatsApp: ${error.message}`);
+    }
+
+    return {
+      path,
+      mimeType: metadata.mimeType,
+      filename: metadata.filename,
+      sizeBytes: buffer.byteLength,
+    };
+  } catch (error) {
+    logger.error(
+      { error, accountId: config.account_id, messageId: message.key.id, type },
+      'failed to persist Mirror media; keeping the message without the file'
+    );
+    return null;
+  }
+}
+
+function mediaMetadata(
+  message: WAMessage['message'],
+  type: string,
+  providerMessageId: string | null | undefined
+) {
+  const record = unwrapMessage(message) || {};
+  const node = (
+    type === 'audio' ? record.audioMessage : record.documentMessage
+  ) as
+    | {
+        mimetype?: string | null;
+        fileName?: string | null;
+        fileLength?: number | bigint | { toString(): string } | null;
+      }
+    | undefined;
+  const mimeType =
+    node?.mimetype ||
+    (type === 'audio' ? 'audio/ogg' : 'application/octet-stream');
+  const extension = type === 'audio' ? extensionFromMime(mimeType) : 'bin';
+  const fallbackName = `${type === 'audio' ? 'audio' : 'documento'}-${providerMessageId || Date.now()}.${extension}`;
+  const filename = sanitizeGroupFilename(node?.fileName) || fallbackName;
+  const declaredSize = Number(node?.fileLength?.toString?.() || 0);
+  return { mimeType, filename, declaredSize };
+}
+
+function extensionFromMime(mimeType: string) {
+  if (mimeType.includes('mpeg')) return 'mp3';
+  if (mimeType.includes('mp4')) return 'm4a';
+  if (mimeType.includes('wav')) return 'wav';
+  if (mimeType.includes('ogg')) return 'ogg';
+  return 'audio';
 }
 
 function unwrapMessage(message: WAMessage['message']) {
@@ -825,13 +1476,15 @@ function extractText(message: Record<string, unknown>) {
   const extended = message.extendedTextMessage as { text?: string } | undefined;
   const image = message.imageMessage as { caption?: string } | undefined;
   const video = message.videoMessage as { caption?: string } | undefined;
-  const document = message.documentMessage as { caption?: string } | undefined;
+  const document = message.documentMessage as
+    { caption?: string; fileName?: string } | undefined;
   return (
     (typeof message.conversation === 'string' ? message.conversation : null) ||
     extended?.text ||
     image?.caption ||
     video?.caption ||
     document?.caption ||
+    document?.fileName ||
     null
   );
 }
@@ -846,6 +1499,10 @@ function inferContentType(message: Record<string, unknown>) {
 }
 
 async function deliverMessage(message: unknown) {
+  await deliverPayload({ message });
+}
+
+async function deliverPayload(payload: unknown) {
   const response = await fetch(
     `${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/events`,
     {
@@ -854,7 +1511,7 @@ async function deliverMessage(message: unknown) {
         'Content-Type': 'application/json',
         'x-mirror-worker-secret': workerSecret!,
       },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(payload),
     }
   );
 
@@ -869,12 +1526,10 @@ async function deliverMessage(message: unknown) {
 
 async function reconcileSessions() {
   const configs = await fetchMirrorConfigs();
-  const configuredAccountIds = new Set(
-    configs.map((config) => config.account_id)
-  );
+  const configuredConfigIds = new Set(configs.map((config) => config.id));
 
-  for (const [accountId, session] of sessions) {
-    if (!configuredAccountIds.has(accountId)) {
+  for (const [configId, session] of sessions) {
+    if (!configuredConfigIds.has(configId)) {
       await stopRuntimeSession(session, 'restart', false);
     }
   }
@@ -884,7 +1539,7 @@ async function reconcileSessions() {
 
 async function reconcileConfig(config: MirrorConfig) {
   const generation = generationOf(config);
-  let session = sessions.get(config.account_id);
+  let session = sessions.get(config.id);
 
   const heartbeatAccepted = await updateConfig(
     config.id,
@@ -910,7 +1565,7 @@ async function reconcileConfig(config: MirrorConfig) {
   }
 
   if (config.provider_desired_state === 'disconnected') {
-    clearReconnectState(config.account_id);
+    clearReconnectState(config.id);
     if (session) {
       await stopRuntimeSession(
         session,
@@ -918,7 +1573,7 @@ async function reconcileConfig(config: MirrorConfig) {
         requiresClear
       );
     } else if (requiresClear) {
-      await clearAuthState(config.account_id);
+      await clearAuthState(config.session_storage_key);
     }
 
     await updateConfig(config.id, generation, {
@@ -938,18 +1593,18 @@ async function reconcileConfig(config: MirrorConfig) {
 
   if (session && session.generation === generation) return;
 
-  if (!reconnectIsDue(config.account_id, generation)) return;
+  if (!reconnectIsDue(config.id, generation)) return;
 
   if (
     config.provider_status === 'error' &&
     !requiresClear &&
-    !(await hasRegisteredAuthState(config.account_id))
+    !(await hasRegisteredAuthState(config.session_storage_key))
   ) {
     return;
   }
 
   if (requiresClear) {
-    await clearAuthState(config.account_id);
+    await clearAuthState(config.session_storage_key);
     const accepted = await updateConfig(config.id, generation, {
       provider_session_clear_requested: false,
       provider_worker_heartbeat_at: new Date().toISOString(),
@@ -965,7 +1620,7 @@ async function reconcileConfig(config: MirrorConfig) {
       { error, accountId: config.account_id, generation },
       'failed to start session'
     );
-    const retry = scheduleReconnect(config.account_id, generation);
+    const retry = scheduleReconnect(config.id, generation);
     await updateConfig(config.id, generation, {
       provider_status: 'connecting',
       provider_qr_code: null,
@@ -984,6 +1639,8 @@ async function main() {
   while (!shuttingDown) {
     try {
       await reconcileSessions();
+      await processOutboundJobs();
+      await processGroupOutboundJobs();
     } catch (error) {
       logger.error({ error }, 'session reconciliation failed');
     }

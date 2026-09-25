@@ -9,6 +9,7 @@ $vercelConfigPath = Join-Path $projectRoot '.vercel\project.json'
 $expectedProjectId = 'prj_8YvglEPYOVXcThTeth5thJV9Vxph'
 $expectedOrgId = 'team_HUL6LZMLyz7jD2pPXif40Rgr'
 $expectedProjectName = 'dominacrm'
+$expectedTeamSlug = 'omaestrodaias-projects'
 $expectedProductionUrl = 'https://dominacrm.vercel.app'
 
 if (-not (Test-Path -LiteralPath $vercelConfigPath)) {
@@ -38,7 +39,9 @@ try {
     'coverage',
     '.mirror-sessions',
     '.local-imports',
-    '.superpowers'
+    '.superpowers',
+    '.codex-deploy',
+    'workers'
   )
 
   $robocopyArgs = @(
@@ -54,6 +57,8 @@ try {
   ) + $excludedDirectories + @(
     '/XF',
     '.env*',
+    'Dockerfile.mirror',
+    'leads_evento_*.csv',
     '*.log',
     '*.tsbuildinfo'
   )
@@ -67,7 +72,7 @@ try {
   Copy-Item -LiteralPath $vercelConfigPath -Destination (Join-Path $stageVercelPath 'project.json') -Force
 
   Write-Host "Publicando $expectedProjectName na equipe OMaestrodaIA..."
-  & npx.cmd vercel@latest deploy --prod --yes --cwd $stageRoot
+  & npx.cmd vercel@latest deploy --prod --yes --scope $expectedTeamSlug --cwd $stageRoot
   if ($LASTEXITCODE -ne 0) {
     throw "A Vercel recusou o deploy. Codigo de saida: $LASTEXITCODE."
   }

@@ -514,7 +514,9 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         .select('default_currency')
         .eq('id', args.automation.account_id)
         .maybeSingle()
-      await db.from('deals').insert({
+      const { data: createdDeal, error: dealError } = await db
+        .from('deals')
+        .insert({
         // Tenancy + audit, same split as automation_logs above.
         account_id: args.automation.account_id,
         user_id: args.automation.user_id,
@@ -522,10 +524,26 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         stage_id: cfg.stage_id,
         contact_id: args.contactId,
         title: interpolate(cfg.title, args),
-        value: cfg.value ?? 0,
+        value: 0,
         currency: acct?.default_currency ?? 'USD',
         status: 'open',
-      })
+        })
+        .select('id')
+        .single()
+      if (dealError) throw dealError
+
+      if (cfg.value) {
+        const { error: financialError } = await db.from('deal_financials').upsert(
+          {
+            deal_id: createdDeal.id,
+            account_id: args.automation.account_id,
+            value: cfg.value,
+            currency: acct?.default_currency ?? 'USD',
+          },
+          { onConflict: 'deal_id' },
+        )
+        if (financialError) throw financialError
+      }
       return 'deal created'
     }
 

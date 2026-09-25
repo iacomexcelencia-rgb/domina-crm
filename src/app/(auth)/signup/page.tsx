@@ -1,21 +1,21 @@
-"use client";
+'use client';
 
-import { Suspense, useState } from "react";
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Suspense, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { createClient } from '@/lib/supabase/client';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
-} from "@/components/ui/card";
-import { CheckCircle, UsersRound } from "lucide-react";
-import { BrandLockup, PartnershipStrip } from "@/components/brand/brand-lockup";
+} from '@/components/ui/card';
+import { UsersRound } from 'lucide-react';
+import { BrandLockup, PartnershipStrip } from '@/components/brand/brand-lockup';
 
 // `useSearchParams` opts the component out of static prerendering
 // unless wrapped in Suspense — same pattern as /login.
@@ -29,20 +29,18 @@ export default function SignupPage() {
 
 function SignupPageInner() {
   const searchParams = useSearchParams();
-  // When the user lands here from `/join/<token>` we carry the
-  // invite token in the query so it survives the signup → email
-  // verification → redirect round-trip. `emailRedirectTo` below
-  // points back at /join/<token> so the user lands on the redeem
-  // step after verifying instead of being dropped on /dashboard.
-  const inviteToken = searchParams.get("invite");
+  // When the user lands here from `/join/<token>`, carry the token
+  // through signup so the newly authenticated member returns directly
+  // to the invitation redemption page.
+  const inviteToken = searchParams.get('invite');
+  const router = useRouter();
 
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
   const supabase = createClient();
 
   const handleSignup = async (e: React.FormEvent) => {
@@ -50,33 +48,24 @@ function SignupPageInner() {
     setError(null);
 
     if (password !== confirmPassword) {
-      setError("As senhas nao conferem");
+      setError('As senhas não conferem');
       return;
     }
 
     if (password.length < 6) {
-      setError("A senha precisa ter pelo menos 6 caracteres");
+      setError('A senha precisa ter pelo menos 6 caracteres');
       return;
     }
 
     setLoading(true);
 
-    // If we have an invite token, point Supabase's verification
-    // email back at the join page so the user can accept after
-    // verifying. Without a token, Supabase uses its default
-    // redirect (the app root).
-    const emailRedirectTo = inviteToken
-      ? `${window.location.origin}/join/${encodeURIComponent(inviteToken)}`
-      : undefined;
-
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
         data: {
           full_name: fullName,
         },
-        ...(emailRedirectTo ? { emailRedirectTo } : {}),
       },
     });
 
@@ -86,66 +75,39 @@ function SignupPageInner() {
       return;
     }
 
-    setSuccess(true);
-    setLoading(false);
-  };
+    if (!data.session) {
+      setError(
+        'O cadastro foi criado, mas o acesso imediato ainda não está habilitado. Tente entrar; se não funcionar, fale com o suporte.'
+      );
+      setLoading(false);
+      return;
+    }
 
-  if (success) {
-    return (
-      <div className="auth-shell flex min-h-screen items-center justify-center px-4 py-8">
-        <Card className="auth-card w-full max-w-md border-border bg-card">
-          <CardHeader className="items-center text-center">
-            <BrandLockup compact className="mb-2" />
-            <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-              <CheckCircle className="h-6 w-6 text-primary" />
-            </div>
-            <CardTitle className="text-xl text-foreground">
-              Confira seu email
-            </CardTitle>
-            <CardDescription className="text-muted-foreground">
-              Enviamos um link de confirmacao para{" "}
-              <span className="text-foreground">{email}</span>. Abra sua caixa
-              de entrada e confirme a conta.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link
-              href={
-                inviteToken
-                  ? `/login?invite=${encodeURIComponent(inviteToken)}`
-                  : "/login"
-              }
-            >
-              <Button
-                variant="outline"
-                className="w-full border-border text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                Voltar para entrar
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+    router.replace(
+      inviteToken
+        ? `/join/${encodeURIComponent(inviteToken)}`
+        : '/dashboard'
     );
-  }
+    router.refresh();
+  };
 
   return (
     <div className="auth-shell flex min-h-screen items-center justify-center px-4 py-8">
-      <Card className="auth-card w-full max-w-md border-border bg-card">
+      <Card className="auth-card border-border bg-card w-full max-w-md">
         <CardHeader className="items-center text-center">
           <BrandLockup className="mb-2" />
           {inviteToken ? (
-            <div className="mb-2 flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10">
-              <UsersRound className="h-6 w-6 text-primary" />
+            <div className="bg-primary/10 mb-2 flex h-12 w-12 items-center justify-center rounded-xl">
+              <UsersRound className="text-primary h-6 w-6" />
             </div>
           ) : null}
-          <CardTitle className="text-xl text-foreground">
-            {inviteToken ? "Crie a conta e entre" : "Criar conta"}
+          <CardTitle className="text-foreground text-xl">
+            {inviteToken ? 'Crie a conta e entre' : 'Criar conta'}
           </CardTitle>
           <CardDescription className="text-muted-foreground">
             {inviteToken
-              ? "Confirme seu email e aceite o convite da equipe."
-              : "Comece a vender e acompanhar oportunidades pelo DOMINA CRM"}
+              ? 'Crie sua conta e aceite o convite da equipe.'
+              : 'Comece a vender e acompanhar oportunidades pelo DOMINA CRM'}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -202,7 +164,10 @@ function SignupPageInner() {
             </div>
 
             <div className="flex flex-col gap-2">
-              <Label htmlFor="confirmPassword" className="text-muted-foreground">
+              <Label
+                htmlFor="confirmPassword"
+                className="text-muted-foreground"
+              >
                 Confirmar senha
               </Label>
               <Input
@@ -219,19 +184,19 @@ function SignupPageInner() {
             <Button
               type="submit"
               disabled={loading}
-              className="mt-2 h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 mt-2 h-10 w-full disabled:opacity-50"
             >
-              {loading ? "Criando conta..." : "Criar conta"}
+              {loading ? 'Criando e acessando...' : 'Criar conta e acessar'}
             </Button>
           </form>
 
-          <p className="mt-6 text-center text-sm text-muted-foreground">
-            Ja tem uma conta?{" "}
+          <p className="text-muted-foreground mt-6 text-center text-sm">
+            Ja tem uma conta?{' '}
             <Link
               href={
                 inviteToken
                   ? `/login?invite=${encodeURIComponent(inviteToken)}`
-                  : "/login"
+                  : '/login'
               }
               className="text-primary hover:text-primary/80"
             >

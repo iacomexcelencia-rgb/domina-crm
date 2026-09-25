@@ -8,6 +8,7 @@ interface ProcessFirstInboundLeadInput {
   conversationId: string
   messageText: string | null
   ownerUserId: string
+  whatsappConfigId?: string | null
 }
 
 export async function processFirstInboundLead(
@@ -20,6 +21,7 @@ export async function processFirstInboundLead(
     p_conversation_id: input.conversationId,
     p_message_text: input.messageText,
     p_owner_user_id: input.ownerUserId,
+    p_whatsapp_config_id: input.whatsappConfigId || null,
   })
 
   if (error) {

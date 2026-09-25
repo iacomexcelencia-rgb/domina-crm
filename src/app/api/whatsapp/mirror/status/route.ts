@@ -2,14 +2,21 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { mirrorStatusFromRow } from '@/lib/whatsapp/mirror-state'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const ctx = await requireRole('admin')
-    const { data, error } = await ctx.supabase
+    const connectionId = new URL(request.url).searchParams.get('connection_id')
+    let query = ctx.supabase
       .from('whatsapp_config')
       .select('*')
       .eq('account_id', ctx.accountId)
-      .maybeSingle()
+      .eq('provider', 'baileys')
+
+    query = connectionId
+      ? query.eq('id', connectionId)
+      : query.eq('is_primary', true)
+
+    const { data, error } = await query.maybeSingle()
 
     if (error) {
       console.error('[whatsapp/mirror/status] load failed:', error)

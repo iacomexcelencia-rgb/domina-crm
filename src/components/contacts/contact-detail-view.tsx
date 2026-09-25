@@ -37,10 +37,15 @@ import {
   Save,
   X,
   DollarSign,
+  CalendarPlus,
   LayoutTemplate,
   MapPin,
+  Cake,
 } from 'lucide-react';
 import { BRAZIL_STATES, normalizeCity, normalizeStateCode } from '@/lib/contacts/location';
+import { AppointmentDialog } from '@/components/contacts/appointment-dialog';
+import { extractDealFinancial } from '@/lib/deals/financials';
+import { formatBirthday, parseBirthdayInput } from '@/lib/contacts/birthday';
 
 interface ContactDetailViewProps {
   open: boolean;
@@ -56,7 +61,7 @@ export function ContactDetailView({
   onUpdated,
 }: ContactDetailViewProps) {
   const supabase = createClient();
-  const { accountId, defaultCurrency } = useAuth();
+  const { accountId, defaultCurrency, canEditSettings } = useAuth();
 
   const [contact, setContact] = useState<Contact | null>(null);
   const [loading, setLoading] = useState(false);
@@ -75,6 +80,7 @@ export function ContactDetailView({
   const [editCompany, setEditCompany] = useState('');
   const [editCity, setEditCity] = useState('');
   const [editStateCode, setEditStateCode] = useState('');
+  const [editBirthday, setEditBirthday] = useState('');
   const [savingDetails, setSavingDetails] = useState(false);
 
   // Tags tab
@@ -87,6 +93,7 @@ export function ContactDetailView({
   const [newNote, setNewNote] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [loadingNotes, setLoadingNotes] = useState(false);
+  const [appointmentOpen, setAppointmentOpen] = useState(false);
 
   // Custom fields tab
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
@@ -111,11 +118,12 @@ export function ContactDetailView({
     if (data) {
       setContact(data);
       setEditName(data.name ?? '');
-      setEditPhone(data.phone);
+      setEditPhone(data.phone ?? '');
       setEditEmail(data.email ?? '');
       setEditCompany(data.company ?? '');
       setEditCity(data.city ?? '');
       setEditStateCode(data.state_code ?? '');
+      setEditBirthday(formatBirthday(data));
     }
     setLoading(false);
   }, [contactId, supabase]);
@@ -176,12 +184,21 @@ export function ContactDetailView({
     setLoadingDeals(true);
     const { data } = await supabase
       .from('deals')
-      .select('*, stage:pipeline_stages(*)')
+      .select('*, financial:deal_financials(value, currency), stage:pipeline_stages(*)')
       .eq('contact_id', contactId)
       .order('created_at', { ascending: false });
-    setDeals((data ?? []) as Deal[]);
+    setDeals(
+      ((data ?? []) as unknown as Deal[]).map((deal) => {
+        const financial = extractDealFinancial(deal.financial);
+        return {
+          ...deal,
+          value: canEditSettings ? Number(financial?.value ?? 0) : 0,
+          currency: financial?.currency ?? deal.currency,
+        };
+      }),
+    );
     setLoadingDeals(false);
-  }, [contactId, supabase]);
+  }, [contactId, supabase, canEditSettings]);
 
   useEffect(() => {
     if (open && contactId) {
@@ -194,17 +211,24 @@ export function ContactDetailView({
   }, [open, contactId, fetchContact, fetchTags, fetchNotes, fetchCustomFields, fetchDeals]);
 
   async function copyPhone() {
-    if (!contact) return;
+    if (!contact?.phone) return;
     await navigator.clipboard.writeText(contact.phone);
     setCopiedPhone(true);
     setTimeout(() => setCopiedPhone(false), 2000);
   }
 
   async function saveDetails() {
-    if (!contactId || !editPhone.trim()) {
-      toast.error('O telefone é obrigatório');
+    if (!contactId) return;
+    if (!editName.trim() && !editPhone.trim()) {
+      toast.error('Informe pelo menos o nome ou o telefone');
       return;
     }
+    const parsedBirthday = parseBirthdayInput(editBirthday);
+    if (!parsedBirthday.ok) {
+      toast.error(parsedBirthday.message);
+      return;
+    }
+    const birthdayValue = parsedBirthday.value;
 
     setSavingDetails(true);
     const { error } = await supabase
@@ -216,6 +240,9 @@ export function ContactDetailView({
         company: editCompany.trim() || null,
         city: normalizeCity(editCity),
         state_code: normalizeStateCode(editStateCode),
+        birthday_day: birthdayValue?.day ?? null,
+        birthday_month: birthdayValue?.month ?? null,
+        birthday_year: birthdayValue?.year ?? null,
         updated_at: new Date().toISOString(),
       })
       .eq('id', contactId);
@@ -417,18 +444,31 @@ export function ContactDetailView({
                     Detalhes do contato
                   </SheetDescription>
                   <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-muted-foreground">
-                    <button
-                      onClick={copyPhone}
-                      className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
-                    >
-                      <Phone className="size-3" />
-                      {contact.phone}
-                      {copiedPhone ? (
-                        <Check className="size-3 text-primary" />
-                      ) : (
-                        <Copy className="size-3" />
-                      )}
-                    </button>
+                    {contact.phone ? (
+                      <button
+                        onClick={copyPhone}
+                        className="flex items-center gap-1 hover:text-primary transition-colors cursor-pointer"
+                      >
+                        <Phone className="size-3" />
+                        {contact.phone}
+                        {copiedPhone ? (
+                          <Check className="size-3 text-primary" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                      </button>
+                    ) : (
+                      <span className="flex items-center gap-1">
+                        <Phone className="size-3" />
+                        Telefone não informado
+                      </span>
+                    )}
+                    {contact.birthday_day && contact.birthday_month ? (
+                      <span className="flex items-center gap-1">
+                        <Cake className="size-3" />
+                        {formatBirthday(contact)}
+                      </span>
+                    ) : null}
                     {contact.email && (
                       <span className="flex items-center gap-1">
                         <Mail className="size-3" />
@@ -454,7 +494,7 @@ export function ContactDetailView({
                 <Button
                   size="sm"
                   onClick={() => setTemplatePickerOpen(true)}
-                  disabled={sendingTemplate}
+                  disabled={sendingTemplate || !contact.phone}
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {sendingTemplate ? (
@@ -462,7 +502,7 @@ export function ContactDetailView({
                   ) : (
                     <LayoutTemplate className="size-4" />
                   )}
-                  Enviar modelo
+                  {contact.phone ? 'Enviar modelo' : 'Adicione um telefone para enviar'}
                 </Button>
               </div>
             </SheetHeader>
@@ -515,13 +555,31 @@ export function ContactDetailView({
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-muted-foreground text-xs">
-                      Telefone <span className="text-red-400">*</span>
+                      Telefone
                     </Label>
                     <Input
                       value={editPhone}
                       onChange={(e) => setEditPhone(e.target.value)}
                       className="bg-muted border-border text-foreground h-8 text-sm"
                     />
+                    <p className="text-muted-foreground text-[11px]">
+                      Opcional. Pode ser adicionado depois.
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-muted-foreground text-xs">
+                      Aniversário
+                    </Label>
+                    <Input
+                      value={editBirthday}
+                      onChange={(e) => setEditBirthday(e.target.value)}
+                      placeholder="DD/MM ou DD/MM/AAAA"
+                      inputMode="numeric"
+                      className="bg-muted border-border text-foreground h-8 text-sm"
+                    />
+                    <p className="text-muted-foreground text-[11px]">
+                      O ano é opcional.
+                    </p>
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-muted-foreground text-xs">Email</Label>
@@ -620,6 +678,20 @@ export function ContactDetailView({
               {/* Notes Tab */}
               <TabsContent value="notes" className="flex-1 flex flex-col min-h-0 px-4 py-3">
                 <div className="space-y-2 mb-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      Histórico compartilhado deste contato
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAppointmentOpen(true)}
+                    >
+                      <CalendarPlus className="size-3.5" />
+                      Novo agendamento
+                    </Button>
+                  </div>
                   <Textarea
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
@@ -761,13 +833,17 @@ export function ContactDetailView({
                           )}
                         </div>
                         <div className="mt-1.5 flex items-center justify-between text-xs text-muted-foreground">
-                          <span className="flex items-center gap-1">
-                            <DollarSign className="size-3" />
-                            {formatCurrency(
-                              deal.value ?? 0,
-                              deal.currency || defaultCurrency,
-                            )}
-                          </span>
+                          {canEditSettings ? (
+                            <span className="flex items-center gap-1">
+                              <DollarSign className="size-3" />
+                              {formatCurrency(
+                                deal.value ?? 0,
+                                deal.currency || defaultCurrency,
+                              )}
+                            </span>
+                          ) : (
+                            <span>—</span>
+                          )}
                           {deal.status && deal.status !== 'open' && (
                             <span
                               className={
@@ -795,6 +871,15 @@ export function ContactDetailView({
       onOpenChange={setTemplatePickerOpen}
       onSelect={handleSendTemplate}
     />
+    {contactId && (
+      <AppointmentDialog
+        open={appointmentOpen}
+        onOpenChange={setAppointmentOpen}
+        contactId={contactId}
+        contactLabel={contact?.name || contact?.phone || 'Contato'}
+        onCreated={fetchNotes}
+      />
+    )}
     </>
   );
 }

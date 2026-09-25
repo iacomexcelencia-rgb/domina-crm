@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { Contact, MessageTemplate } from '@/types';
+import { normalizePhone } from '@/lib/whatsapp/phone-utils';
 
 export type CustomFieldOperator = 'is' | 'is_not' | 'contains';
 
@@ -202,7 +203,10 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
       contacts = contacts.filter((c) => !excludedIds.has(c.id));
     }
 
-    return contacts;
+    // Birthday-only contacts may intentionally have no WhatsApp number yet.
+    // Keep them in the CRM and pipeline, but never create pending/failed
+    // broadcast recipients until a real phone number has been added.
+    return contacts.filter((contact) => normalizePhone(contact.phone).length > 0);
   }
 
   /**

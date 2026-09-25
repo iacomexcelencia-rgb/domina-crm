@@ -92,6 +92,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
     .from('whatsapp_config')
     .select('*')
     .eq('account_id', input.accountId)
+    .eq('is_primary', true)
     .single()
   if (configErr || !config) {
     throw new Error('WhatsApp not configured for this account')

@@ -151,6 +151,7 @@ function normalizeEvolutionMessages(
         providerMode,
         direction: fromMe ? 'phone_outbound' : 'customer_inbound',
         accountId: String(config.account_id),
+        whatsappConfigId: String(config.id),
         configOwnerUserId: String(config.user_id),
         providerMessageId:
           stringValue(key, 'id') ||
@@ -212,6 +213,7 @@ function normalizeZapiMessages(
         providerMode,
         direction: fromMe ? 'phone_outbound' : 'customer_inbound',
         accountId: String(config.account_id),
+        whatsappConfigId: String(config.id),
         configOwnerUserId: String(config.user_id),
         providerMessageId:
           stringValue(record, 'messageId') ||

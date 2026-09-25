@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter } from 'next/font/google';
+import { Inter, Manrope } from 'next/font/google';
 import Script from 'next/script';
 import './globals.css';
 import { ThemeProvider } from '@/hooks/use-theme';
@@ -9,14 +9,23 @@ import {
   BRAND_MIGRATION_VERSION,
   DEFAULT_MODE,
   DEFAULT_THEME,
+  DEFAULT_UI_EXPERIENCE,
   MODE_STORAGE_KEY,
   MODES,
+  NOVA_UI_ENABLED,
   STORAGE_KEY,
   THEME_IDS,
+  UI_EXPERIENCES,
+  UI_EXPERIENCE_STORAGE_KEY,
 } from '@/lib/themes';
 
 const inter = Inter({
   variable: '--font-sans',
+  subsets: ['latin'],
+});
+
+const manrope = Manrope({
+  variable: '--font-display',
   subsets: ['latin'],
 });
 
@@ -65,9 +74,7 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [{ url: '/icon', type: 'image/png', sizes: '64x64' }],
-    apple: [
-      { url: '/apple-icon.png', type: 'image/png', sizes: '180x180' },
-    ],
+    apple: [{ url: '/apple-icon.png', type: 'image/png', sizes: '180x180' }],
   },
   formatDetection: {
     email: false,
@@ -116,9 +123,17 @@ const THEME_BOOT_SCRIPT = `
     }
     var savedMode = localStorage.getItem(MODE_KEY);
     d.dataset.mode = MODES.indexOf(savedMode) !== -1 ? savedMode : MODE_DEFAULT;
+
+    var UI_KEY = ${JSON.stringify(UI_EXPERIENCE_STORAGE_KEY)};
+    var UI_DEFAULT = ${JSON.stringify(DEFAULT_UI_EXPERIENCE)};
+    var UI_OPTIONS = ${JSON.stringify(UI_EXPERIENCES)};
+    var UI_ENABLED = ${JSON.stringify(NOVA_UI_ENABLED)};
+    var savedUi = localStorage.getItem(UI_KEY);
+    d.dataset.ui = UI_ENABLED && UI_OPTIONS.indexOf(savedUi) !== -1 ? savedUi : UI_DEFAULT;
   } catch (_e) {
     d.dataset.theme = ${JSON.stringify(DEFAULT_THEME)};
     d.dataset.mode = ${JSON.stringify(DEFAULT_MODE)};
+    d.dataset.ui = ${JSON.stringify(DEFAULT_UI_EXPERIENCE)};
   }
 })();
 `;
@@ -133,7 +148,8 @@ export default function RootLayout({
       lang="pt-BR"
       data-theme={DEFAULT_THEME}
       data-mode={DEFAULT_MODE}
-      className={`${inter.variable} h-full antialiased`}
+      data-ui={DEFAULT_UI_EXPERIENCE}
+      className={`${inter.variable} ${manrope.variable} h-full antialiased`}
       // The `theme-boot` script below rewrites `data-theme` and
       // `data-mode` on <html> from localStorage before React hydrates,
       // so for any non-default choice the client DOM intentionally

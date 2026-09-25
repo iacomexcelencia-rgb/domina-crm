@@ -25,7 +25,7 @@ const SITE_URL =
 export const metadata: Metadata = {
   title: 'DOMINA CRM | Prospecção contínua, WhatsApp e funil de vendas',
   description:
-    'Encontre novos clientes com o DOMINA Radar, organize os leads no funil e acompanhe as conversas pelo WhatsApp. Teste grátis com 100 leads válidos.',
+    'Encontre novos clientes com o DOMINA Radar, organize os leads no funil e acompanhe as conversas pelo WhatsApp em uma única assinatura.',
   alternates: {
     canonical: '/',
   },
@@ -36,7 +36,7 @@ export const metadata: Metadata = {
     siteName: 'DOMINA CRM',
     title: 'DOMINA CRM | Novos leads todos os dias',
     description:
-      'Prospecção contínua, contatos, WhatsApp e funis em uma única operação comercial. Comece com 100 leads válidos.',
+      'Prospecção contínua, contatos, WhatsApp e funis em uma única assinatura para sua operação comercial.',
     images: [
       {
         url: '/opengraph-image.png',
@@ -115,27 +115,27 @@ const faq = [
   {
     question: 'O que significa “leads infinitos para prospectar”?',
     answer:
-      'Significa que o Radar permite buscar novos mercados, nichos e regiões continuamente, sem depender de uma lista fechada. O volume entregue é controlado por créditos: o teste inclui 100, assinantes ativos recebem 20 por ciclo e podem adicionar pacotes.',
+      'Significa que o Radar permite buscar novos mercados, nichos e regiões continuamente, sem depender de uma lista fechada. A assinatura inclui 20 leads por ciclo mensal e você pode adicionar pacotes quando quiser acelerar.',
   },
   {
-    question: 'Preciso cadastrar cartão para testar?',
+    question: 'Como funciona a contratação?',
     answer:
-      'Não. O teste dura 14 dias, pode ser iniciado sem cartão e inclui 100 leads válidos no DOMINA Radar.',
+      'Crie sua conta, escolha a forma de pagamento e ative a assinatura mensal. A liberação acontece após a confirmação do pagamento.',
   },
   {
     question: 'Quantas pessoas podem usar a mesma empresa?',
     answer:
-      'O DOMINA Essencial inclui até 3 usuários na mesma conta empresarial, com acesso compartilhado à operação comercial.',
+      'A assinatura do DOMINA inclui até 3 usuários na mesma conta empresarial, com acesso compartilhado à operação comercial.',
   },
   {
-    question: 'O Radar está incluído no teste?',
+    question: 'O Radar está incluído na assinatura?',
     answer:
-      'Sim. Cada empresa recebe 100 leads válidos durante o teste. Depois, assinantes ativos recebem 20 leads por ciclo mensal e podem adquirir pacotes adicionais.',
+      'O Radar está incluído na assinatura com 20 leads por ciclo mensal. Pacotes adicionais ficam disponíveis para empresas que precisam prospectar em maior volume.',
   },
   {
     question: 'Como o WhatsApp pode ser conectado?',
     answer:
-      'No Essencial, o DOMINA Mirror acompanha as conversas em modo somente leitura. O envio pelo CRM fará parte do DOMINA Completo, inicialmente disponível em beta controlado.',
+      'O DOMINA aceita diferentes conexões de WhatsApp. O DOMINA Mirror permite enviar e receber mensagens de texto pelo CRM; mídias, modelos oficiais e campanhas exigem a API oficial da Meta.',
   },
   {
     question: 'Consigo trazer uma base que já existe?',
@@ -188,8 +188,8 @@ function ProductScene() {
             <div className={styles.heroCreditBadge}>
               <Zap aria-hidden="true" />
               <span>
-                <strong>100 créditos</strong>
-                <small>grátis no cadastro</small>
+                <strong>20 créditos</strong>
+                <small>por ciclo mensal</small>
               </span>
             </div>
           </div>
@@ -261,7 +261,9 @@ function ProductScene() {
             <Target aria-hidden="true" />
             <div>
               <strong>28 novos leads prontos para trabalhar</strong>
-              <small>Duplicados e empresas sem telefone não consomem crédito</small>
+              <small>
+                Duplicados e empresas sem telefone não consomem crédito
+              </small>
             </div>
           </div>
         </div>
@@ -372,7 +374,7 @@ export default function HomePage() {
           <div className={styles.heroCopy}>
             <p className={styles.eyebrow}>
               <span />
-              100 leads válidos grátis · 14 dias sem cartão
+              Prospecção, WhatsApp e vendas no mesmo lugar
             </p>
             <p className={styles.heroBrand}>DOMINA CRM</p>
             <h1>
@@ -387,7 +389,7 @@ export default function HomePage() {
 
             <div className={styles.heroActions}>
               <Link href="/signup" className={styles.heroPrimary}>
-                Criar conta e liberar 100 leads
+                Criar conta e contratar
                 <ArrowRight aria-hidden="true" />
               </Link>
               <a href="#radar" className={styles.heroSecondary}>
@@ -399,15 +401,15 @@ export default function HomePage() {
             <div className={styles.heroTrust}>
               <span>
                 <Check aria-hidden="true" />
-                14 dias grátis
+                Plano a partir de R$ 79,90/mês
               </span>
               <span>
                 <Check aria-hidden="true" />
-                Sem cartão
+                Até 3 usuários
               </span>
               <span>
                 <Check aria-hidden="true" />
-                Só lead válido consome crédito
+                Cancele quando quiser
               </span>
             </div>
           </div>
@@ -432,15 +434,6 @@ export default function HomePage() {
           <div className={styles.partnerLogos}>
             <div>
               <Image
-                src="/brand/fabrica-de-mentores.webp"
-                alt="Fábrica de Mentores"
-                width={232}
-                height={112}
-              />
-            </div>
-            <span />
-            <div>
-              <Image
                 src="/brand/excelencia.png"
                 alt="ExcelêncIA"
                 width={1562}
@@ -450,8 +443,8 @@ export default function HomePage() {
           </div>
 
           <p>
-            Uma parceria criada entre produto, tecnologia e 16 anos de
-            experiência em eventos e negócios.
+            Uma solução da ExcelêncIA, criada com tecnologia e experiência
+            comercial aplicada a operações reais.
           </p>
         </div>
       </section>
@@ -459,7 +452,9 @@ export default function HomePage() {
       <section className={styles.problemBand}>
         <div className={styles.sectionInner}>
           <div className={styles.sectionIntro}>
-            <p className={styles.sectionEyebrow}>Venda começa com oportunidade</p>
+            <p className={styles.sectionEyebrow}>
+              Venda começa com oportunidade
+            </p>
             <h2>
               Pare de esperar indicação. Crie seu próprio fluxo de novos
               clientes.
@@ -536,9 +531,8 @@ export default function HomePage() {
                 inválidos.
               </p>
               <p className={styles.radarAllowance}>
-                Comece com 100 leads válidos grátis. Depois, o plano ativo inclui
-                20 leads por ciclo mensal e você adiciona créditos somente
-                quando quiser acelerar.
+                A assinatura inclui 20 leads válidos por ciclo mensal e você
+                adiciona créditos somente quando quiser acelerar.
               </p>
               <ul>
                 <li>
@@ -638,11 +632,12 @@ export default function HomePage() {
       <section className={styles.pricingSection} id="planos">
         <div className={styles.sectionInner}>
           <div className={styles.pricingHeader}>
-            <p className={styles.sectionEyebrow}>Planos DOMINA</p>
-            <h2>Comece com 100 leads. Continue por R$ 37,99 por mês.</h2>
+            <p className={styles.sectionEyebrow}>Assinatura DOMINA</p>
+            <h2>Uma assinatura. Tudo o que sua equipe precisa para vender.</h2>
             <p>
-              Sem cartão no teste. Até 3 usuários, CRM, Radar, funis e
-              acompanhamento do WhatsApp em uma assinatura simples.
+              Até 3 usuários, CRM, Radar, funis e WhatsApp por R$ 79,90 ao mês.
+              Inclua outros números por R$ 19,90 mensais cada. Acesso liberado
+              após a confirmação do pagamento.
             </p>
           </div>
 
@@ -651,15 +646,18 @@ export default function HomePage() {
               className={`${styles.pricingCard} ${styles.pricingCardFeatured}`}
             >
               <div className={styles.pricingCardTop}>
-                <span>Disponível agora</span>
-                <b>14 dias grátis</b>
+                <span>Plano único</span>
+                <b>Todos os recursos</b>
               </div>
-              <h3>DOMINA Essencial</h3>
+              <h3>DOMINA CRM</h3>
               <div className={styles.planPrice}>
-                <strong>R$ 37,99</strong>
-                <span>/mês</span>
+                <strong>R$ 79,90</strong>
+                <span>por mês</span>
               </div>
-              <p>Para organizar contatos, prospecção, WhatsApp e vendas.</p>
+              <p>
+                Os recursos comerciais do DOMINA para organizar contatos,
+                prospecção, WhatsApp e vendas.
+              </p>
               <ul>
                 <li>
                   <Check aria-hidden="true" />
@@ -675,15 +673,19 @@ export default function HomePage() {
                 </li>
                 <li>
                   <Check aria-hidden="true" />
-                  DOMINA Mirror em modo somente leitura
+                  Envio e recebimento pelo DOMINA Mirror
+                </li>
+                <li>
+                  <Check aria-hidden="true" />1 WhatsApp incluso; adicionais por
+                  R$ 19,90/mês
                 </li>
                 <li>
                   <Check aria-hidden="true" />
-                  100 leads válidos no Radar durante o teste
+                  20 leads válidos no Radar por ciclo mensal
                 </li>
                 <li>
                   <Check aria-hidden="true" />
-                  20 leads no Radar por ciclo mensal ativo
+                  Pacotes adicionais de leads disponíveis
                 </li>
                 <li>
                   <Check aria-hidden="true" />
@@ -691,50 +693,12 @@ export default function HomePage() {
                 </li>
               </ul>
               <Link href="/signup" className={styles.pricingCta}>
-                Começar meu teste
+                Assinar o DOMINA
                 <ArrowRight aria-hidden="true" />
               </Link>
               <small>
-                Sem cartão no teste. Cobrança mensal após a contratação.
+                Renovação mensal pelo checkout. Cancele quando quiser.
               </small>
-            </div>
-
-            <div className={`${styles.pricingCard} ${styles.pricingCardBeta}`}>
-              <div className={styles.pricingCardTop}>
-                <span>DOMINA Completo</span>
-                <b>Beta controlado</b>
-              </div>
-              <h3>DOMINA Completo</h3>
-              <div className={styles.planPrice}>
-                <strong>R$ 47,99</strong>
-                <span>/mês</span>
-              </div>
-              <p>
-                A experiência Essencial com envio e recebimento de mensagens
-                pelo DOMINA Mirror.
-              </p>
-              <ul>
-                <li>
-                  <Check aria-hidden="true" />
-                  Todos os recursos do Essencial
-                </li>
-                <li>
-                  <Check aria-hidden="true" />
-                  Envio de mensagens pelo CRM
-                </li>
-                <li>
-                  <Check aria-hidden="true" />
-                  Recebimento e histórico centralizados
-                </li>
-                <li>
-                  <Check aria-hidden="true" />
-                  Liberação gradual para empresas homologadas
-                </li>
-              </ul>
-              <div className={styles.betaNotice}>
-                Acesso por convite. O checkout público será liberado após a
-                conclusão do beta.
-              </div>
             </div>
           </div>
 
@@ -776,8 +740,8 @@ export default function HomePage() {
               <p className={styles.sectionEyebrow}>Perguntas frequentes</p>
               <h2>Antes de começar, vale saber.</h2>
               <p>
-                Transparência na entrada, na operação e no que cada modalidade
-                do produto entrega.
+                Transparência na entrada, na operação e no que a assinatura
+                entrega.
               </p>
             </div>
 
@@ -799,11 +763,11 @@ export default function HomePage() {
       <section className={styles.finalCta}>
         <div className={styles.finalCtaInner}>
           <div>
-            <p>100 leads válidos grátis para começar</p>
+            <p>Plano único por R$ 79,90 ao mês</p>
             <h2>Seu próximo cliente pode estar a uma busca de distância.</h2>
           </div>
           <Link href="/signup">
-            Liberar meus 100 leads
+            Criar minha conta
             <ArrowRight aria-hidden="true" />
           </Link>
         </div>
@@ -834,14 +798,8 @@ export default function HomePage() {
           </div>
 
           <div className={styles.footerPartners}>
-            <span>Uma parceria</span>
+            <span>Uma solução</span>
             <div>
-              <Image
-                src="/brand/fabrica-de-mentores.webp"
-                alt="Fábrica de Mentores"
-                width={232}
-                height={112}
-              />
               <Image
                 src="/brand/excelencia.png"
                 alt="ExcelêncIA"

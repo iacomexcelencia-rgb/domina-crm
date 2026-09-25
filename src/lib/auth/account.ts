@@ -230,7 +230,7 @@ export async function requireActiveAccount(
   const ctx = await requireRole(min);
   if (!isAccountEntitled(ctx.account)) {
     throw new PaymentRequiredError(
-      "Seu trial terminou. Ative uma assinatura para continuar usando o DOMINA CRM.",
+      "Seu acesso temporário terminou. Ative uma assinatura para continuar usando o DOMINA CRM.",
     );
   }
   return ctx;

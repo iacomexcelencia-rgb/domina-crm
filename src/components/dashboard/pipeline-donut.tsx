@@ -11,13 +11,21 @@ interface PipelineDonutProps {
   loading: boolean
   /** Account default currency for the totals. */
   currency: string
+  showFinancials: boolean
 }
 
-export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
+export function PipelineDonut({
+  data,
+  loading,
+  currency,
+  showFinancials,
+}: PipelineDonutProps) {
   return (
     <section className="flex h-full flex-col rounded-xl border border-border bg-card">
       <header className="border-b border-border px-5 py-4">
-        <h2 className="text-sm font-semibold text-foreground">Valor do funil</h2>
+        <h2 className="text-sm font-semibold text-foreground">
+          {showFinancials ? 'Valor do funil' : 'Negócios por etapa'}
+        </h2>
         <p className="mt-0.5 text-xs text-muted-foreground">
           Negócios abertos por etapa
         </p>
@@ -34,7 +42,7 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
           />
         ) : (
           <>
-            <Donut data={data} currency={currency} />
+            <Donut data={data} currency={currency} showFinancials={showFinancials} />
             <ul className="mt-5 space-y-2">
               {data.stages.map((s) => (
                 <li key={s.id} className="flex items-center gap-3 text-xs">
@@ -47,9 +55,11 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
                   <span className="text-muted-foreground tabular-nums">
                     {s.dealCount} negócio{s.dealCount === 1 ? '' : 's'}
                   </span>
-                  <span className="w-20 text-right text-muted-foreground tabular-nums">
-                    {formatCurrencyShort(s.totalValue, currency)}
-                  </span>
+                  {showFinancials && (
+                    <span className="w-20 text-right text-muted-foreground tabular-nums">
+                      {formatCurrencyShort(s.totalValue, currency)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -66,7 +76,15 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
 // between segments are implied by a thin slate-900 stroke between
 // them for a cleaner look.
 // ------------------------------------------------------------
-function Donut({ data, currency }: { data: PipelineDonutData; currency: string }) {
+function Donut({
+  data,
+  currency,
+  showFinancials,
+}: {
+  data: PipelineDonutData
+  currency: string
+  showFinancials: boolean
+}) {
   const size = 200
   const r = 80
   const ringWidth = 18
@@ -76,9 +94,12 @@ function Donut({ data, currency }: { data: PipelineDonutData; currency: string }
   // Small slices would render as slivers that disappear into stroke
   // rounding. We give each stage a floor share purely for rendering,
   // but keep the labels/legend honest with the actual totals.
-  const totalRaw = data.totalValue || 1
+  const totalDeals = data.stages.reduce((sum, stage) => sum + stage.dealCount, 0)
+  const totalRaw = (showFinancials ? data.totalValue : totalDeals) || 1
   const minFrac = 0.02
-  const rawShares = data.stages.map((s) => s.totalValue / totalRaw)
+  const rawShares = data.stages.map((s) =>
+    (showFinancials ? s.totalValue : s.dealCount) / totalRaw,
+  )
   const floored = rawShares.map((x) => Math.max(x, minFrac))
   const floorSum = floored.reduce((a, b) => a + b, 0)
   const shares = floored.map((x) => x / floorSum)
@@ -124,7 +145,9 @@ function Donut({ data, currency }: { data: PipelineDonutData; currency: string }
           textAnchor="middle"
           className="fill-foreground text-[18px] font-semibold tabular-nums"
         >
-          {formatCurrencyShort(data.totalValue, currency)}
+          {showFinancials
+            ? formatCurrencyShort(data.totalValue, currency)
+            : totalDeals.toLocaleString('pt-BR')}
         </text>
       </svg>
     </div>

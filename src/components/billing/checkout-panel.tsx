@@ -1,304 +1,230 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import Image from "next/image";
-import { Check, CreditCard, Loader2, QrCode, ReceiptText } from "lucide-react";
-import { toast } from "sonner";
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  CreditCard,
+  ExternalLink,
+  LockKeyhole,
+  ShieldCheck,
+} from 'lucide-react';
 
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button, buttonVariants } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { useAuth } from '@/hooks/use-auth';
+import {
+  DOMINA_CHECKOUT_PLANS,
+  getDominaCheckoutPlan,
+} from '@/lib/billing/checkout';
+import { cn } from '@/lib/utils';
 
-type ProductCode = "essential" | "radar_100" | "radar_300" | "radar_1000";
-type BillingType = "PIX" | "BOLETO" | "CREDIT_CARD";
-
-const PRODUCTS: Array<{
-  code: ProductCode;
-  name: string;
-  price: string;
-  description: string;
-}> = [
-  {
-    code: "essential",
-    name: "DOMINA Essencial",
-    price: "R$ 37,99/mês",
-    description: "Até 3 usuários, Radar e DOMINA Mirror somente leitura.",
-  },
-  {
-    code: "radar_100",
-    name: "100 créditos Radar",
-    price: "R$ 19,90",
-    description: "Pacote válido por 12 meses após a confirmação.",
-  },
-  {
-    code: "radar_300",
-    name: "300 créditos Radar",
-    price: "R$ 49,90",
-    description: "Melhor opção para prospecção recorrente.",
-  },
-  {
-    code: "radar_1000",
-    name: "1.000 créditos Radar",
-    price: "R$ 129,90",
-    description: "Maior volume com menor custo por lead.",
-  },
-];
-
-interface CheckoutResult {
-  order?: {
-    id: string;
-    status: string;
-    provider_invoice_url?: string | null;
-  };
-  pix?: {
-    encodedImage?: string;
-    payload?: string;
-    expirationDate?: string;
-  } | null;
-  error?: string;
-  message?: string;
-}
+const PLAN_FEATURES = [
+  'Até 3 usuários',
+  'Contatos, etiquetas e importação de bases',
+  'Funis e oportunidades personalizáveis',
+  'WhatsApp com envio e recebimento pelo DOMINA Mirror',
+  'Radar de prospecção e painel de gestão',
+] as const;
 
 export function CheckoutPanel() {
-  const [product, setProduct] = useState<ProductCode>("essential");
-  const [billingType, setBillingType] = useState<BillingType>("PIX");
-  const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<CheckoutResult | null>(null);
-  const [customer, setCustomer] = useState({
-    name: "",
-    cpfCnpj: "",
-    email: "",
-    mobilePhone: "",
-  });
-  const [card, setCard] = useState({
-    holderName: "",
-    number: "",
-    expiryMonth: "",
-    expiryYear: "",
-    ccv: "",
-    postalCode: "",
-    addressNumber: "",
-  });
+  const { account } = useAuth();
+  const renewal = account?.billing_status === 'active';
+  const currentConnections = account?.max_whatsapp_connections ?? 1;
+  const [selectedConnections, setSelectedConnections] = useState(1);
+  const selectedPlan = getDominaCheckoutPlan(selectedConnections);
 
   useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get("product");
-    if (PRODUCTS.some((item) => item.code === requested)) {
-      setProduct(requested as ProductCode);
-    }
-  }, []);
-
-  async function submit() {
-    if (!customer.name.trim() || !customer.cpfCnpj.trim()) {
-      toast.error("Informe o nome e o CPF/CNPJ do pagador.");
-      return;
-    }
-    setSubmitting(true);
-    setResult(null);
-    try {
-      const idempotencyKey = crypto.randomUUID();
-      const body: Record<string, unknown> = {
-        product,
-        billingType,
-        customer,
-        idempotencyKey,
-      };
-      if (billingType === "CREDIT_CARD") {
-        body.creditCard = {
-          holderName: card.holderName,
-          number: card.number,
-          expiryMonth: card.expiryMonth,
-          expiryYear: card.expiryYear,
-          ccv: card.ccv,
-        };
-        body.creditCardHolderInfo = {
-          name: card.holderName || customer.name,
-          email: customer.email,
-          cpfCnpj: customer.cpfCnpj,
-          postalCode: card.postalCode,
-          addressNumber: card.addressNumber,
-          mobilePhone: customer.mobilePhone,
-        };
-      }
-      const response = await fetch("/api/billing/asaas/checkout", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "idempotency-key": idempotencyKey,
-        },
-        body: JSON.stringify(body),
-      });
-      const payload = (await response.json()) as CheckoutResult;
-      if (!response.ok) throw new Error(payload.message || payload.error);
-      setResult(payload);
-      toast.success("Cobrança criada com segurança.");
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível iniciar a cobrança.",
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  }
+    setSelectedConnections(
+      getDominaCheckoutPlan(currentConnections).whatsappConnections
+    );
+  }, [currentConnections]);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Contratar ou adicionar créditos</CardTitle>
-        <p className="text-sm text-muted-foreground">
-          Escolha o produto e gere uma cobrança segura pelo Asaas.
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        <div className="grid gap-3 sm:grid-cols-2">
-          {PRODUCTS.map((item) => (
-            <button
-              key={item.code}
-              type="button"
-              onClick={() => {
-                setProduct(item.code);
-                setResult(null);
-              }}
-              className={`rounded-xl border p-4 text-left transition-colors ${
-                product === item.code
-                  ? "border-primary bg-primary/5 ring-2 ring-primary/20"
-                  : "border-border hover:bg-muted/50"
-              }`}
-            >
-              <span className="flex items-start justify-between gap-2">
-                <strong>{item.name}</strong>
-                {product === item.code ? (
-                  <Check className="size-4 text-primary" />
-                ) : null}
-              </span>
-              <span className="mt-1 block text-lg font-semibold">{item.price}</span>
-              <span className="mt-1 block text-xs text-muted-foreground">
-                {item.description}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div className="grid gap-3 md:grid-cols-2">
-          <Field
-            label="Nome ou razão social"
-            value={customer.name}
-            onChange={(name) => setCustomer({ ...customer, name })}
-          />
-          <Field
-            label="CPF ou CNPJ"
-            value={customer.cpfCnpj}
-            onChange={(cpfCnpj) => setCustomer({ ...customer, cpfCnpj })}
-          />
-          <Field
-            label="E-mail"
-            type="email"
-            value={customer.email}
-            onChange={(email) => setCustomer({ ...customer, email })}
-          />
-          <Field
-            label="Celular"
-            value={customer.mobilePhone}
-            onChange={(mobilePhone) => setCustomer({ ...customer, mobilePhone })}
-          />
-        </div>
-
-        <div className="grid gap-2 sm:grid-cols-3">
-          {(["PIX", "BOLETO", "CREDIT_CARD"] as const).map((method) => (
-            <Button
-              key={method}
-              type="button"
-              variant={billingType === method ? "default" : "outline"}
-              onClick={() => setBillingType(method)}
-            >
-              {method === "PIX" ? <QrCode /> : method === "BOLETO" ? <ReceiptText /> : <CreditCard />}
-              {method === "PIX" ? "Pix" : method === "BOLETO" ? "Boleto" : "Cartão"}
-            </Button>
-          ))}
-        </div>
-
-        {billingType === "CREDIT_CARD" ? (
-          <div className="grid gap-3 rounded-xl border border-border p-4 md:grid-cols-2">
-            <Field label="Nome no cartão" value={card.holderName} onChange={(holderName) => setCard({ ...card, holderName })} />
-            <Field label="Número do cartão" value={card.number} onChange={(number) => setCard({ ...card, number })} />
-            <Field label="Mês de validade" value={card.expiryMonth} onChange={(expiryMonth) => setCard({ ...card, expiryMonth })} />
-            <Field label="Ano de validade" value={card.expiryYear} onChange={(expiryYear) => setCard({ ...card, expiryYear })} />
-            <Field label="CVV" value={card.ccv} onChange={(ccv) => setCard({ ...card, ccv })} />
-            <Field label="CEP" value={card.postalCode} onChange={(postalCode) => setCard({ ...card, postalCode })} />
-            <Field label="Número do endereço" value={card.addressNumber} onChange={(addressNumber) => setCard({ ...card, addressNumber })} />
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.25fr)_minmax(280px,0.75fr)]">
+      <Card className="border-primary/30 overflow-hidden shadow-sm">
+        <div className="bg-primary h-1.5" />
+        <CardHeader className="pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-primary text-xs font-semibold tracking-[0.16em] uppercase">
+                Plano único
+              </p>
+              <CardTitle className="mt-2 text-2xl">DOMINA CRM</CardTitle>
+            </div>
+            <div className="text-right">
+              <p className="text-3xl font-bold tracking-tight">
+                {selectedPlan.monthlyPriceLabel}
+              </p>
+              <p className="text-muted-foreground text-xs">por mês</p>
+            </div>
           </div>
-        ) : null}
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="border-border bg-muted/20 rounded-xl border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-semibold">Quantidade de WhatsApps</p>
+                <p className="text-muted-foreground mt-1 text-xs">
+                  1 conexão inclusa; cada WhatsApp adicional custa R$ 19,90 por
+                  mês.
+                </p>
+              </div>
+              <span className="text-muted-foreground text-xs">
+                Limite atual: {currentConnections}
+              </span>
+            </div>
+            <div className="mt-4 grid grid-cols-4 gap-2">
+              {DOMINA_CHECKOUT_PLANS.map((plan) => {
+                const selected =
+                  plan.whatsappConnections === selectedPlan.whatsappConnections;
 
-        <Button size="lg" disabled={submitting} onClick={() => void submit()}>
-          {submitting ? <Loader2 className="animate-spin" /> : null}
-          Gerar cobrança
-        </Button>
+                return (
+                  <button
+                    key={plan.whatsappConnections}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setSelectedConnections(plan.whatsappConnections)
+                    }
+                    className={cn(
+                      'rounded-lg border px-2 py-3 text-center transition-colors',
+                      selected
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background hover:border-primary/50'
+                    )}
+                  >
+                    <span className="block text-sm font-semibold">
+                      {plan.whatsappConnections}
+                    </span>
+                    <span className="mt-0.5 block text-[10px] opacity-80">
+                      WhatsApp{plan.whatsappConnections === 1 ? '' : 's'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-        {result?.order ? (
-          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
-            <p className="font-medium">Cobrança criada</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Os créditos ou a assinatura serão liberados somente após a
-              confirmação do Asaas.
-            </p>
-            {result.pix?.encodedImage ? (
-              <Image
-                src={`data:image/png;base64,${result.pix.encodedImage}`}
-                alt="QR Code Pix"
-                width={192}
-                height={192}
-                unoptimized
-                className="mt-4 size-48 rounded-lg bg-white p-2"
+          <ul className="grid gap-3 text-sm sm:grid-cols-2">
+            <li className="flex items-start gap-2">
+              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
+                <Check className="size-3.5" />
+              </span>
+              <span>
+                {selectedPlan.whatsappConnections} WhatsApp
+                {selectedPlan.whatsappConnections === 1 ? '' : 's'} conectado
+                {selectedPlan.whatsappConnections === 1 ? '' : 's'}
+              </span>
+            </li>
+            {PLAN_FEATURES.map((feature) => (
+              <li key={feature} className="flex items-start gap-2">
+                <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-300">
+                  <Check className="size-3.5" />
+                </span>
+                <span>{feature}</span>
+              </li>
+            ))}
+          </ul>
+
+          <p className="text-muted-foreground bg-muted/30 rounded-lg border px-4 py-3 text-xs leading-5">
+            Campanhas, Automações, Fluxos e Agentes IA não fazem parte deste
+            plano neste momento.
+          </p>
+
+          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-4">
+            <div className="flex items-start gap-3">
+              <CreditCard className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" />
+              <div>
+                <p className="text-sm font-semibold">Renovação mensal manual</p>
+                <p className="text-muted-foreground mt-1 text-xs leading-5">
+                  Este link do PagBank é de pagamento avulso. Ele aceita cartão,
+                  Pix e boleto, mas não faz uma nova cobrança automática no mês
+                  seguinte. O DOMINA avisará dentro do app com 48 e 24 horas de
+                  antecedência para você renovar pelo mesmo checkout.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <Button
+            size="lg"
+            className="w-full"
+            render={
+              <a
+                href={selectedPlan.checkoutUrl}
+                target="_blank"
+                rel="noopener noreferrer"
               />
-            ) : null}
-            {result.pix?.payload ? (
-              <Input className="mt-3" readOnly value={result.pix.payload} />
-            ) : null}
-            {result.order.provider_invoice_url ? (
-              <Button
-                className="mt-3"
-                variant="outline"
-                render={
-                  <a
-                    href={result.order.provider_invoice_url}
-                    target="_blank"
-                    rel="noreferrer"
-                  />
-                }
-              >
-                Abrir cobrança
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </CardContent>
-    </Card>
-  );
-}
+            }
+          >
+            {renewal ? 'Renovar' : 'Pagar'} {selectedPlan.monthlyPriceLabel}
+            <ExternalLink className="size-4" />
+          </Button>
+          <p className="text-muted-foreground text-center text-xs">
+            O PagBank abrirá em uma nova aba. O DOMINA não recebe nem armazena
+            os dados do seu cartão.
+          </p>
+        </CardContent>
+      </Card>
 
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  type?: string;
-}) {
-  const id = `checkout-${label.toLowerCase().replace(/\W+/g, "-")}`;
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type={type}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
+      <div className="space-y-5">
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <ShieldCheck className="text-primary size-5" />
+              Pagamento protegido
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-muted-foreground space-y-4 text-sm">
+            <div className="flex items-start gap-3">
+              <span className="bg-primary/10 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
+                1
+              </span>
+              <p>Conclua o pagamento no ambiente oficial do PagBank.</p>
+            </div>
+            <div className="flex items-start gap-3">
+              <span className="bg-primary/10 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
+                2
+              </span>
+              <p>Volte a esta aba e informe que finalizou o pagamento.</p>
+            </div>
+            <div className="flex items-start gap-3">
+              <span className="bg-primary/10 text-primary flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
+                3
+              </span>
+              <p>
+                A assinatura é liberada somente após a confirmação financeira.
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="space-y-4 p-5">
+            <div className="flex items-start gap-3">
+              <LockKeyhole className="text-primary mt-0.5 size-5 shrink-0" />
+              <div>
+                <p className="text-sm font-semibold">
+                  Já concluiu o pagamento?
+                </p>
+                <p className="text-muted-foreground mt-1 text-xs leading-5">
+                  Continue para a página de retorno. Essa ação não libera a
+                  conta sem a confirmação do PagBank.
+                </p>
+              </div>
+            </div>
+            <Link
+              href={`/checkout/obrigado?whatsapps=${selectedPlan.whatsappConnections}`}
+              className={cn(buttonVariants({ variant: 'outline' }), 'w-full')}
+            >
+              Já finalizei o pagamento
+              <ArrowRight className="size-4" />
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

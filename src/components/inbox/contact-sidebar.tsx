@@ -37,6 +37,10 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { toast } from 'sonner';
+import {
+  extractDealFinancial,
+  upsertDealFinancial,
+} from '@/lib/deals/financials';
 
 interface ContactSidebarProps {
   contact: Contact | null;
@@ -52,7 +56,7 @@ const LEGACY_STAGE_NAMES_PT: Record<string, string> = {
 };
 
 export function ContactSidebar({ contact }: ContactSidebarProps) {
-  const { accountId, account, defaultCurrency } = useAuth();
+  const { accountId, account, defaultCurrency, canEditSettings } = useAuth();
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
@@ -81,7 +85,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     const [dealsRes, notesRes, tagsRes] = await Promise.all([
       supabase
         .from('deals')
-        .select('*, stage:pipeline_stages(*)')
+        .select(
+          '*, financial:deal_financials(value, currency), stage:pipeline_stages(*)'
+        )
         .eq('contact_id', contact.id)
         .order('created_at', { ascending: false }),
       supabase
@@ -95,7 +101,18 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         .eq('contact_id', contact.id),
     ]);
 
-    if (dealsRes.data) setDeals(dealsRes.data);
+    if (dealsRes.data) {
+      setDeals(
+        (dealsRes.data as unknown as Deal[]).map((deal) => {
+          const financial = extractDealFinancial(deal.financial);
+          return {
+            ...deal,
+            value: canEditSettings ? Number(financial?.value ?? 0) : 0,
+            currency: financial?.currency ?? deal.currency,
+          };
+        })
+      );
+    }
     if (notesRes.data) setNotes(notesRes.data);
     if (tagsRes.data) {
       const mapped = tagsRes.data
@@ -106,7 +123,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         }));
       setTags(mapped);
     }
-  }, [contact]);
+  }, [contact, canEditSettings]);
 
   const fetchPipelineOptions = useCallback(async () => {
     const supabase = createClient();
@@ -229,23 +246,40 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
       assignedTo = profile?.id ?? null;
     }
 
-    const { error } = await supabase.from('deals').insert({
-      account_id: accountId,
-      user_id: user.id,
-      contact_id: contact.id,
-      pipeline_id: dealPipelineId,
-      stage_id: dealStageId,
-      assigned_to: assignedTo,
-      title,
-      value: Number.parseFloat(dealValue) || 0,
-      currency: defaultCurrency,
-      status: 'open',
-    });
+    const { data: createdDeal, error } = await supabase
+      .from('deals')
+      .insert({
+        account_id: accountId,
+        user_id: user.id,
+        contact_id: contact.id,
+        pipeline_id: dealPipelineId,
+        stage_id: dealStageId,
+        assigned_to: assignedTo,
+        title,
+        value: 0,
+        currency: defaultCurrency,
+        status: 'open',
+      })
+      .select('id')
+      .single();
 
     if (error) {
       toast.error('Não foi possível criar o negócio');
       setCreatingDeal(false);
       return;
+    }
+
+    if (canEditSettings) {
+      try {
+        await upsertDealFinancial(supabase, {
+          dealId: createdDeal.id,
+          accountId,
+          value: Number.parseFloat(dealValue) || 0,
+          currency: defaultCurrency,
+        });
+      } catch {
+        toast.warning('Negócio criado, mas não foi possível salvar o valor');
+      }
     }
 
     toast.success('Contato lançado no funil');
@@ -260,6 +294,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     dealTitle,
     dealValue,
     defaultCurrency,
+    canEditSettings,
     fetchContactData,
   ]);
 
@@ -276,7 +311,7 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
   if (!contact) {
     return (
-      <div className="border-border bg-card flex h-full w-70 items-center justify-center border-l">
+      <div className="border-border bg-card nova:border-border/60 nova:bg-card/72 nova:backdrop-blur-xl flex h-full w-70 items-center justify-center border-l">
         <p className="text-muted-foreground text-sm">Selecione uma conversa</p>
       </div>
     );
@@ -286,12 +321,12 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const initials = displayName.charAt(0).toUpperCase();
 
   return (
-    <div className="border-border bg-card flex h-full w-70 flex-col border-l">
+    <div className="border-border bg-card nova:w-76 nova:border-border/60 nova:bg-card/72 nova:backdrop-blur-xl flex h-full w-70 flex-col border-l">
       <ScrollArea className="flex-1">
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">
-            <div className="bg-muted text-foreground flex h-16 w-16 items-center justify-center rounded-full text-lg font-semibold">
+            <div className="bg-muted text-foreground nova:ring-4 nova:ring-primary/10 nova:shadow-lg flex h-16 w-16 items-center justify-center rounded-full text-lg font-semibold">
               {contact.avatar_url ? (
                 <img
                   src={contact.avatar_url}
@@ -394,14 +429,18 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                 </p>
               ) : (
                 deals.map((deal) => (
-                  <div key={deal.id} className="bg-muted rounded-lg px-3 py-2">
+                  <div
+                    key={deal.id}
+                    className="bg-muted nova:border nova:border-border/60 nova:bg-background/45 nova:shadow-sm rounded-lg px-3 py-2"
+                  >
                     <p className="text-foreground text-sm font-medium">
                       {deal.title}
                     </p>
                     <div className="text-muted-foreground mt-1 flex items-center justify-between text-xs">
                       <span>
-                        {deal.currency ?? '$'}
-                        {deal.value.toLocaleString()}
+                        {canEditSettings
+                          ? `${deal.currency ?? 'BRL'} ${deal.value.toLocaleString()}`
+                          : '—'}
                       </span>
                       {deal.stage && (
                         <span
@@ -451,7 +490,10 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
               <div className="mt-2 space-y-2">
                 {notes.map((note) => (
-                  <div key={note.id} className="bg-muted rounded-lg px-3 py-2">
+                  <div
+                    key={note.id}
+                    className="bg-muted nova:border nova:border-border/60 nova:bg-background/45 rounded-lg px-3 py-2"
+                  >
                     <p className="text-muted-foreground text-xs whitespace-pre-wrap">
                       {note.note_text}
                     </p>
@@ -523,16 +565,18 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
               </div>
             </div>
 
-            <div className="space-y-2">
-              <Label>Valor estimado</Label>
-              <Input
-                type="number"
-                min="0"
-                value={dealValue}
-                onChange={(event) => setDealValue(event.target.value)}
-                placeholder="0"
-              />
-            </div>
+            {canEditSettings && (
+              <div className="space-y-2">
+                <Label>Valor estimado</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={dealValue}
+                  onChange={(event) => setDealValue(event.target.value)}
+                  placeholder="0"
+                />
+              </div>
+            )}
           </div>
 
           <DialogFooter>

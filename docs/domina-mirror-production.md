@@ -7,7 +7,7 @@ Ele nao deve ser hospedado em rota serverless da Vercel.
 
 Use Railway ou Render como worker/background service com disco persistente.
 
-Para o lancamento da Fabrica de Mentores, a opcao mais simples e:
+Para a operacao da ExcelêncIA, a opcao mais simples e:
 
 1. App principal na Vercel: `https://dominacrm.vercel.app`.
 2. Worker `DOMINA Mirror` em Railway.
@@ -84,7 +84,10 @@ MIRROR_LOG_LEVEL=info
 
 ## Observacoes
 
-- O modo Mirror e somente leitura nesta versao.
-- O CRM nao envia mensagens pelo Baileys.
+- O DOMINA Mirror recebe mensagens e permite o envio de texto pelo CRM para contas autorizadas.
+- O envio pelo CRM depende de `accounts.mirror_send_enabled = true`; no plano comercial, essa permissao e ativada junto com a assinatura vigente.
+- Midia, templates oficiais e campanhas em massa continuam disponiveis somente pela API oficial da Meta.
 - As mensagens enviadas pelo celular aparecem no historico como `Enviada pelo WhatsApp`.
+- Mensagens de texto enviadas pelo CRM entram em `mirror_outbound_jobs`; o worker da sessao correta processa a fila e atualiza o status da mensagem.
 - O disco persistente e obrigatorio para nao perder a sessao apos restart/deploy.
+- O worker atende varias contas e varios numeros por conta, mantendo uma sessao separada por conexao no volume persistente. A conexao principal continua usando o `account_id` como chave para preservar credenciais antigas.
