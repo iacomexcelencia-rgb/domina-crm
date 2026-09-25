@@ -28,7 +28,8 @@ function initials(name?: string, fallback?: string) {
 
 export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
   const assigneeLabel = deal.assignee?.full_name || null;
-  const { canEditSettings } = useAuth();
+  const { canEditSettings, hasAdvancedFeature } = useAuth();
+  const hasSalesActions = hasAdvancedFeature('sales_actions');
 
   return (
     <button
@@ -122,6 +123,13 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
           </span>
         )}
       </div>
+
+      {hasSalesActions ? (
+        <div className="text-muted-foreground mt-2 flex items-center justify-between text-[10px]">
+          <span>Score {deal.score ?? 0}</span>
+          <span>Probabilidade {stage?.win_probability ?? 0}%</span>
+        </div>
+      ) : null}
 
       {assigneeLabel && (
         <div className="mt-2 flex items-center justify-end">

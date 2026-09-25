@@ -1,5 +1,5 @@
-import { AppointmentsCalendar } from '@/components/appointments/appointments-calendar';
+import { UnifiedAgenda } from '@/components/sales-actions/unified-agenda';
 
 export default function AgendaPage() {
-  return <AppointmentsCalendar />;
+  return <UnifiedAgenda />;
 }

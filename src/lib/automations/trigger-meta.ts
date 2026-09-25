@@ -35,6 +35,22 @@ export const TRIGGER_META: Record<AutomationTriggerType, TriggerMeta> = {
     label: 'Baseado em tempo',
     pillClass: 'border-slate-500/30 bg-slate-500/10 text-muted-foreground',
   },
+  deal_stalled: {
+    label: 'Negócio parado',
+    pillClass: 'border-orange-500/30 bg-orange-500/10 text-orange-300',
+  },
+  task_overdue: {
+    label: 'Tarefa vencida',
+    pillClass: 'border-red-500/30 bg-red-500/10 text-red-300',
+  },
+  deal_stage_changed: {
+    label: 'Etapa alterada',
+    pillClass: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-300',
+  },
+  deal_score_reached: {
+    label: 'Pontuação atingida',
+    pillClass: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
+  },
 }
 
 export function triggerMeta(t: AutomationTriggerType | string): TriggerMeta {

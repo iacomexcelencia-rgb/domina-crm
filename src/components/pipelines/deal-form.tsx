@@ -36,6 +36,7 @@ import {
   StickyNote,
   DollarSign,
   Loader2,
+  Shuffle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -69,7 +70,13 @@ export function DealForm({
   onSaved,
 }: DealFormProps) {
   const supabase = createClient();
-  const { accountId, defaultCurrency, canEditSettings } = useAuth();
+  const {
+    accountId,
+    defaultCurrency,
+    canEditSettings,
+    hasAdvancedFeature,
+  } = useAuth();
+  const hasSalesActions = hasAdvancedFeature('sales_actions');
 
   const [title, setTitle] = useState('');
   const [value, setValue] = useState('');
@@ -99,6 +106,23 @@ export function DealForm({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [appointmentOpen, setAppointmentOpen] = useState(false);
+  const [distributing, setDistributing] = useState(false);
+
+  async function distributeRoundRobin() {
+    if (!deal?.id) return;
+    setDistributing(true);
+    const response = await fetch(`/api/sales/deals/${deal.id}/round-robin`, {
+      method: 'POST',
+    });
+    const body = await response.json().catch(() => ({}));
+    setDistributing(false);
+    if (!response.ok) {
+      toast.error(body.error ?? 'Não foi possível distribuir o negócio.');
+      return;
+    }
+    setAssignedTo(body.assigned_to);
+    toast.success('Responsável definido por distribuição round-robin.');
+  }
 
   const selectedContact =
     contacts.find((contact) => contact.id === contactId) ??
@@ -660,18 +684,35 @@ export function DealForm({
 
             <div className="grid gap-2">
               <Label className="text-muted-foreground">Responsável</Label>
-              <select
-                value={assignedTo}
-                onChange={(e) => setAssignedTo(e.target.value)}
-                className="border-border bg-muted text-foreground focus:border-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none"
-              >
-                <option value="">Sem responsável</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.full_name || p.email}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-2">
+                <select
+                  value={assignedTo}
+                  onChange={(e) => setAssignedTo(e.target.value)}
+                  className="border-border bg-muted text-foreground focus:border-primary h-9 min-w-0 flex-1 rounded-lg border px-2.5 text-sm outline-none"
+                >
+                  <option value="">Sem responsável</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name || p.email}
+                    </option>
+                  ))}
+                </select>
+                {hasSalesActions && deal?.id ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={distributeRoundRobin}
+                    disabled={distributing}
+                  >
+                    {distributing ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Shuffle className="size-4" />
+                    )}
+                    Distribuir
+                  </Button>
+                ) : null}
+              </div>
             </div>
 
             <div className="border-border bg-muted/30 space-y-3 rounded-lg border p-3">

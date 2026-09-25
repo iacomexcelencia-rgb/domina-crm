@@ -94,6 +94,7 @@ const AVAILABLE_ADVANCED_FEATURES = [
   { key: 'automations', label: 'Automações' },
   { key: 'flows', label: 'Fluxos' },
   { key: 'agents', label: 'Agentes IA' },
+  { key: 'sales_actions', label: 'Próxima ação comercial' },
 ] as const;
 
 function generateTemporaryPassword() {

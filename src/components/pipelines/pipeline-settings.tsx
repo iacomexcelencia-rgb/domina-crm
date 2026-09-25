@@ -35,6 +35,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useAuth } from "@/hooks/use-auth";
 
 const STAGE_COLORS = [
   "#3b82f6",
@@ -69,6 +70,8 @@ export function PipelineSettings({
   onCreateNewPipeline,
 }: PipelineSettingsProps) {
   const supabase = createClient();
+  const { hasAdvancedFeature } = useAuth();
+  const hasSalesActions = hasAdvancedFeature("sales_actions");
 
   const [name, setName] = useState(pipeline.name);
   const [localStages, setLocalStages] = useState<PipelineStage[]>(stages);
@@ -114,6 +117,9 @@ export function PipelineSettings({
       name: s.name,
       color: s.color,
       position: i,
+      ...(hasSalesActions
+        ? { win_probability: Math.max(0, Math.min(100, s.win_probability ?? 0)) }
+        : {}),
     }));
 
     const [renameRes, stagesRes] = await Promise.all([
@@ -147,6 +153,9 @@ export function PipelineSettings({
         name: trimmed,
         color: newStageColor,
         position: localStages.length,
+        ...(hasSalesActions
+          ? { win_probability: Math.min(90, localStages.length * 20) }
+          : {}),
       })
       .select()
       .single();
@@ -273,8 +282,17 @@ export function PipelineSettings({
                             updated[index] = { ...updated[index], color: v };
                             setLocalStages(updated);
                           }}
+                          onProbabilityChange={(v) => {
+                            const updated = [...localStages];
+                            updated[index] = {
+                              ...updated[index],
+                              win_probability: v,
+                            };
+                            setLocalStages(updated);
+                          }}
                           onRemove={() => handleRemoveStage(stage.id)}
                           colors={STAGE_COLORS}
+                          showProbability={hasSalesActions}
                         />
                       ))}
                     </div>
@@ -367,14 +385,18 @@ function SortableStageRow({
   stage,
   onNameChange,
   onColorChange,
+  onProbabilityChange,
   onRemove,
   colors,
+  showProbability,
 }: {
   stage: PipelineStage;
   onNameChange: (v: string) => void;
   onColorChange: (v: string) => void;
+  onProbabilityChange: (v: number) => void;
   onRemove: () => void;
   colors: string[];
+  showProbability: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: stage.id });
@@ -406,6 +428,24 @@ function SortableStageRow({
         onChange={(e) => onNameChange(e.target.value)}
         className="h-7 flex-1 border-transparent bg-transparent text-sm text-foreground focus:border-border"
       />
+      {showProbability ? (
+        <div className="flex items-center gap-1" title="Probabilidade de ganho">
+          <Input
+            type="number"
+            min={0}
+            max={100}
+            value={stage.win_probability ?? 0}
+            onChange={(event) =>
+              onProbabilityChange(
+                Math.max(0, Math.min(100, Number(event.target.value) || 0)),
+              )
+            }
+            className="h-7 w-16 px-2 text-right text-xs"
+            aria-label={`Probabilidade de ganho da etapa ${stage.name}`}
+          />
+          <span className="text-xs text-muted-foreground">%</span>
+        </div>
+      ) : null}
       <Button
         variant="ghost"
         size="icon-xs"

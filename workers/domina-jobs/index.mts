@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient } from '@supabase/supabase-js';
+import {
+  runAutomationsForTrigger,
+  type AutomationContext,
+} from '../../src/lib/automations/engine';
+import type { AutomationTriggerType } from '../../src/types';
 
 const enabled = process.env.DOMINA_JOBS_WORKER_ENABLED === 'true';
 if (!enabled) {
@@ -39,6 +44,7 @@ interface BackgroundJob {
 }
 
 let stopping = false;
+let lastSalesScanAt = 0;
 process.on('SIGTERM', () => {
   stopping = true;
 });
@@ -99,9 +105,30 @@ async function processJob(job: BackgroundJob) {
     return;
   }
 
-  // Stage 0 deliberately has no product job handlers. Each roadmap part
-  // registers its own handler only after its migration and gate are approved.
+  // Health checks remain useful for deploy probes without invoking a product.
   if (job.job_type === 'health_check') {
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'automation_trigger') {
+    const triggerType = job.payload.trigger_type;
+    if (typeof triggerType !== 'string') {
+      await fail(job, 'automation_trigger payload is missing trigger_type');
+      return;
+    }
+    await runAutomationsForTrigger({
+      accountId: job.account_id,
+      triggerType: triggerType as AutomationTriggerType,
+      contactId:
+        typeof job.payload.contact_id === 'string'
+          ? job.payload.contact_id
+          : null,
+      context:
+        job.payload.context && typeof job.payload.context === 'object'
+          ? (job.payload.context as AutomationContext)
+          : undefined,
+    });
     await complete(job);
     return;
   }
@@ -110,6 +137,19 @@ async function processJob(job: BackgroundJob) {
 }
 
 async function drainOnce() {
+  if (Date.now() - lastSalesScanAt >= 60_000) {
+    lastSalesScanAt = Date.now();
+    const { error: enqueueError } = await db.rpc(
+      'enqueue_due_sales_automation_jobs'
+    );
+    if (enqueueError) {
+      console.warn(
+        '[domina-jobs] sales automation scan skipped',
+        enqueueError.message
+      );
+    }
+  }
+
   const { data, error } = await db.rpc('claim_background_jobs', {
     worker_id: workerId,
     batch_size: 10,

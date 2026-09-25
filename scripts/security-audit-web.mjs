@@ -38,7 +38,8 @@ function addFinding(kind, file) {
 }
 
 for (const file of trackedFiles()) {
-  if (/^\.env(?:\.|$)/.test(file) && !/^\.env\.example$/.test(file)) {
+  const isEnvironmentTemplate = /^\.env(?:\.[^/]+)*\.example$/.test(file);
+  if (/^\.env(?:\.|$)/.test(file) && !isEnvironmentTemplate) {
     addFinding('tracked-env-file', join(root, file));
   }
   if (/\.(pem|key|p12|pfx)$/i.test(file)) {

@@ -174,6 +174,14 @@ export function validateTriggerForActivation(
     if (!nonEmpty(cfg.tag_id)) {
       issues.push({ path: 'trigger.tag_id', message: 'tag is required' })
     }
+  } else if (triggerType === 'deal_score_reached') {
+    const score = Number(cfg.minimum_score)
+    if (!Number.isFinite(score) || score < 0 || score > 100) {
+      issues.push({
+        path: 'trigger.minimum_score',
+        message: 'minimum score must be between 0 and 100',
+      })
+    }
   }
 
   return issues

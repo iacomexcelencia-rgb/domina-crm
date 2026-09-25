@@ -147,6 +147,7 @@ export async function middleware(request: NextRequest) {
     '/api/lead-intake',
     '/api/platform',
     '/api/radar',
+    '/api/sales',
     '/api/whatsapp',
   ];
   const isPublicApi =
@@ -170,6 +171,7 @@ export async function middleware(request: NextRequest) {
       ['/api/ai', 'agents'],
       ['/api/automations', 'automations'],
       ['/api/flows', 'flows'],
+      ['/api/sales', 'sales_actions'],
       ['/api/whatsapp/broadcast', 'broadcasts'],
     ] as const
   ).find(([prefix]) => request.nextUrl.pathname.startsWith(prefix))?.[1];

@@ -174,6 +174,98 @@ export interface ContactAppointment {
   updated_at: string;
 }
 
+export type SalesTaskType =
+  | 'call'
+  | 'message'
+  | 'meeting'
+  | 'follow_up'
+  | 'other';
+export type SalesTaskPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type SalesTaskStatus =
+  | 'open'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled';
+export type SalesTaskOrigin = 'manual' | 'automation' | 'ai' | 'system';
+
+export interface SalesTask {
+  id: string;
+  account_id: string;
+  contact_id?: string | null;
+  deal_id?: string | null;
+  conversation_id?: string | null;
+  created_by: string;
+  assigned_to?: string | null;
+  title: string;
+  details?: string | null;
+  task_type: SalesTaskType;
+  priority: SalesTaskPriority;
+  status: SalesTaskStatus;
+  origin: SalesTaskOrigin;
+  due_at?: string | null;
+  is_primary: boolean;
+  completed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+  contact?: Pick<Contact, 'id' | 'name' | 'phone' | 'company'> | null;
+  deal?: Pick<Deal, 'id' | 'title' | 'pipeline_id' | 'stage_id'> | null;
+  assignee?: Pick<Profile, 'id' | 'user_id' | 'full_name'> | null;
+}
+
+export type SalesQueueReason =
+  | 'unassigned'
+  | 'no_next_action'
+  | 'overdue'
+  | 'stalled'
+  | 'planned';
+
+export interface SalesWorkQueueItem {
+  account_id: string;
+  deal_id: string;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  assigned_to?: string | null;
+  deal_title: string;
+  pipeline_id: string;
+  stage_id: string;
+  score: number;
+  win_probability: number;
+  last_activity_at: string;
+  task_id?: string | null;
+  task_title?: string | null;
+  task_priority?: SalesTaskPriority | null;
+  task_status?: SalesTaskStatus | null;
+  due_at?: string | null;
+  is_unassigned: boolean;
+  has_no_next_action: boolean;
+  is_overdue: boolean;
+  is_stalled: boolean;
+  queue_reason: SalesQueueReason;
+}
+
+export interface DealEvent {
+  id: string;
+  account_id: string;
+  deal_id: string;
+  contact_id?: string | null;
+  actor_user_id?: string | null;
+  event_type:
+    | 'created'
+    | 'stage_changed'
+    | 'assignee_changed'
+    | 'status_changed'
+    | 'value_changed'
+    | 'task_created'
+    | 'task_updated'
+    | 'task_completed'
+    | 'qualification_changed'
+    | 'score_changed';
+  old_data: Record<string, unknown>;
+  new_data: Record<string, unknown>;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
 export type ConversationStatus = 'open' | 'pending' | 'closed';
 
 export interface Conversation {
@@ -448,6 +540,7 @@ export interface PipelineStage {
   name: string;
   position: number;
   color: string;
+  win_probability?: number;
   created_at: string;
 }
 
@@ -506,6 +599,9 @@ export interface Deal {
   financial?: DealFinancial | DealFinancial[] | null;
   expected_close_date?: string;
   status?: DealStatus;
+  score?: number;
+  stage_entered_at?: string | null;
+  last_activity_at?: string | null;
   qualification_criterion_id?: string | null;
   disqualification_criterion_id?: string | null;
   qualified_at?: string | null;
@@ -585,7 +681,11 @@ export type AutomationTriggerType =
   | 'new_contact_created'
   | 'conversation_assigned'
   | 'tag_added'
-  | 'time_based';
+  | 'time_based'
+  | 'deal_stalled'
+  | 'task_overdue'
+  | 'deal_stage_changed'
+  | 'deal_score_reached';
 
 export type AutomationStepType =
   | 'send_message'

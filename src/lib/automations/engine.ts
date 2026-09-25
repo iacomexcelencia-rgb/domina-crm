@@ -33,6 +33,15 @@ export interface AutomationContext {
   tag_id?: string;
   /** Agent the conversation was assigned to, for conversation_assigned. */
   agent_id?: string;
+  /** Deal/task context supplied by the Advanced sales event outbox. */
+  deal_id?: string;
+  task_id?: string;
+  event_id?: string;
+  score?: number;
+  old_data?: Record<string, unknown>;
+  new_data?: Record<string, unknown>;
+  last_activity_at?: string;
+  due_at?: string;
 }
 
 export interface DispatchInput {
@@ -637,6 +646,12 @@ function triggerMatches(
   automation: Automation,
   ctx: AutomationContext | undefined
 ): boolean {
+  if (automation.trigger_type === 'deal_score_reached') {
+    const config = automation.trigger_config as { minimum_score?: number };
+    const minimumScore = Number(config?.minimum_score ?? 0);
+    const score = Number(ctx?.score ?? ctx?.new_data?.score ?? 0);
+    return Number.isFinite(score) && score >= minimumScore;
+  }
   if (automation.trigger_type !== 'keyword_match') return true;
   const cfg = automation.trigger_config as KeywordMatchTriggerConfig;
   if (!cfg?.keywords || cfg.keywords.length === 0) return false;

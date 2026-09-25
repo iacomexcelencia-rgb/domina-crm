@@ -127,6 +127,10 @@ const TRIGGER_OPTIONS: { value: AutomationTriggerType; label: string; hint: stri
   { value: "conversation_assigned", label: "Conversa atribuída", hint: "Quando a conversa é atribuída a um agente" },
   { value: "tag_added", label: "Etiqueta adicionada", hint: "Quando uma etiqueta é adicionada a um contato" },
   { value: "time_based", label: "Baseada em tempo", hint: "Em um agendamento recorrente" },
+  { value: "deal_stalled", label: "Negócio parado", hint: "Quando um negócio ultrapassa o limite de inatividade" },
+  { value: "task_overdue", label: "Tarefa vencida", hint: "Quando uma tarefa comercial passa do prazo" },
+  { value: "deal_stage_changed", label: "Etapa alterada", hint: "Quando um negócio muda de etapa" },
+  { value: "deal_score_reached", label: "Pontuação atingida", hint: "Quando o score do negócio alcança o mínimo configurado" },
 ]
 
 function cid(): string {
@@ -823,6 +827,29 @@ function TriggerCard({
                 }
                 className="bg-muted text-foreground"
               />
+            )}
+            {type === "deal_score_reached" && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Score mínimo
+                </label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={Number(config.minimum_score ?? 50)}
+                  onChange={(e) =>
+                    onConfigChange({
+                      ...config,
+                      minimum_score: Math.max(
+                        0,
+                        Math.min(100, Number(e.target.value) || 0),
+                      ),
+                    })
+                  }
+                  className="bg-muted text-foreground"
+                />
+              </div>
             )}
           </div>
         )}

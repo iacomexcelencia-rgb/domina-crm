@@ -189,6 +189,46 @@ describe('runAutomationsForTrigger — tenant isolation', () => {
   });
 });
 
+describe('runAutomationsForTrigger — sales score trigger', () => {
+  it('skips an automation below its configured minimum score', async () => {
+    h.state.automations = [
+      {
+        ...automationWithUpdateStep(),
+        trigger_type: 'deal_score_reached',
+        trigger_config: { minimum_score: 70 },
+      },
+    ];
+    h.state.steps = [updateStep()];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: 'deal_score_reached',
+      context: { score: 69 },
+    });
+
+    expect(h.state.fromCalls).not.toContain('automation_logs');
+  });
+
+  it('runs an automation when the configured score is reached', async () => {
+    h.state.automations = [
+      {
+        ...automationWithUpdateStep(),
+        trigger_type: 'deal_score_reached',
+        trigger_config: { minimum_score: 70 },
+      },
+    ];
+    h.state.steps = [];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: 'deal_score_reached',
+      context: { score: 70 },
+    });
+
+    expect(h.state.fromCalls).toContain('automation_logs');
+  });
+});
+
 describe('update_contact_field — custom fields', () => {
   it('upserts contact_custom_values when the field is account-owned', async () => {
     h.state.owned = { id: 'c1' };

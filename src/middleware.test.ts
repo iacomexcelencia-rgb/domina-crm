@@ -154,6 +154,32 @@ describe('middleware — refreshed auth cookies survive redirects', () => {
     expect(res.headers.get('x-middleware-next')).toBe('1');
   });
 
+  it('keeps sales APIs locked for Base accounts', async () => {
+    mockUser = { id: 'user-1' };
+
+    const res = await middleware(
+      new NextRequest('https://app.test/api/sales/work-queue')
+    );
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      code: 'account_feature_disabled',
+      feature: 'sales_actions',
+    });
+  });
+
+  it('allows sales APIs only when sales_actions is enabled', async () => {
+    mockUser = { id: 'user-1' };
+    mockFeatureEnabled = true;
+
+    const res = await middleware(
+      new NextRequest('https://app.test/api/sales/work-queue')
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+
   it('redirects a signed-in user with an invite token to /join/<token>', async () => {
     mockUser = { id: 'user-1' };
     refreshedCookies = [ROTATED];

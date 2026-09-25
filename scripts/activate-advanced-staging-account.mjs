@@ -6,6 +6,14 @@ const email = process.argv[2]?.trim().toLowerCase();
 const activateInternalBilling = process.argv.includes(
   '--activate-internal-billing',
 );
+const enableSalesActions = process.argv.includes('--enable-sales-actions');
+const enabledFeatures = [
+  'broadcasts',
+  'automations',
+  'flows',
+  'agents',
+  ...(enableSalesActions ? ['sales_actions'] : []),
+];
 
 if (!url || !serviceRoleKey || !email) {
   throw new Error(
@@ -79,7 +87,7 @@ for (const productCode of ['base', 'advanced']) {
   if (error) throw error;
 }
 
-for (const featureKey of ['broadcasts', 'automations', 'flows', 'agents']) {
+for (const featureKey of enabledFeatures) {
   const { error } = await admin.rpc('set_account_feature_rollout', {
     target_account_id: accountId,
     target_feature_key: featureKey,
@@ -111,7 +119,7 @@ console.log(
     email,
     product: 'advanced',
     internalBillingActive: activateInternalBilling,
-    enabledFeatures: ['broadcasts', 'automations', 'flows', 'agents'],
+    enabledFeatures,
     whatsappConnections: whatsappConfigs.count ?? 0,
     backgroundJobs: backgroundJobs.count ?? 0,
   })

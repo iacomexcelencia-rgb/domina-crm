@@ -218,6 +218,37 @@ describe("validateTriggerForActivation", () => {
     ).toEqual([]);
   });
 
+  it('validates the deal score threshold boundaries', () => {
+    expect(
+      validateTriggerForActivation('deal_score_reached', {
+        minimum_score: 0,
+      })
+    ).toEqual([]);
+    expect(
+      validateTriggerForActivation('deal_score_reached', {
+        minimum_score: 100,
+      })
+    ).toEqual([]);
+    expect(
+      validateTriggerForActivation('deal_score_reached', {
+        minimum_score: 101,
+      })
+    ).toEqual([
+      {
+        path: 'trigger.minimum_score',
+        message: 'minimum score must be between 0 and 100',
+      },
+    ]);
+    expect(
+      validateTriggerForActivation('deal_score_reached', {})
+    ).toEqual([
+      {
+        path: 'trigger.minimum_score',
+        message: 'minimum score must be between 0 and 100',
+      },
+    ]);
+  });
+
   it("requires schedule on time_based triggers", () => {
     expect(validateTriggerForActivation("time_based", {})).toEqual([
       { path: "trigger.schedule", message: "schedule is required" },
