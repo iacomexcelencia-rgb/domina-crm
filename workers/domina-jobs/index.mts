@@ -7,6 +7,14 @@ import {
   type AutomationContext,
 } from '../../src/lib/automations/engine';
 import type { AutomationTriggerType } from '../../src/types';
+import { buildConversationContext } from '../../src/lib/ai/context';
+import {
+  CONVERSATION_INSIGHT_SYSTEM_PROMPT,
+  conversationSourceLastMessageAt,
+  hasConversationText,
+  parseConversationInsight,
+} from '../../src/lib/ai/conversation-insights';
+import { runManagedOpenAi } from '../../src/lib/ai/managed';
 
 const enabled = process.env.DOMINA_JOBS_WORKER_ENABLED === 'true';
 if (!enabled) {
@@ -136,6 +144,76 @@ async function processJob(job: BackgroundJob) {
           ? (job.payload.context as AutomationContext)
           : undefined,
     });
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'ai_conversation_summary') {
+    const conversationId = job.payload.conversation_id;
+    if (typeof conversationId !== 'string') {
+      await fail(job, 'ai_conversation_summary payload is missing conversation_id');
+      return;
+    }
+
+    const { data: conversation, error: conversationError } = await db
+      .from('conversations')
+      .select('id, account_id, last_message_at, ai_disabled')
+      .eq('id', conversationId)
+      .eq('account_id', job.account_id)
+      .maybeSingle();
+    if (conversationError) throw conversationError;
+    if (!conversation) {
+      await fail(job, 'Conversation does not belong to the job account');
+      return;
+    }
+    if (conversation.ai_disabled) {
+      await fail(job, 'AI is disabled for this conversation');
+      return;
+    }
+
+    const messages = await buildConversationContext(db, conversationId, 80);
+    if (!hasConversationText(messages)) {
+      await fail(job, 'Conversation has no text to summarize');
+      return;
+    }
+
+    const model = process.env.DOMINA_AI_SUMMARY_MODEL || 'gpt-5.4-mini';
+    const generation = await runManagedOpenAi({
+      db,
+      accountId: job.account_id,
+      requestKey: `background-job:${job.id}`,
+      purpose: 'conversation_summary',
+      model,
+      systemPrompt: CONVERSATION_INSIGHT_SYSTEM_PROMPT,
+      messages,
+      conversationId,
+      backgroundJobId: job.id,
+      maxOutputTokens: 800,
+      metadata: { source: 'domina_jobs' },
+    });
+    const insight = parseConversationInsight(generation.text);
+    const { error: insightError } = await db
+      .from('ai_conversation_insights')
+      .upsert(
+        {
+          account_id: job.account_id,
+          conversation_id: conversationId,
+          usage_id: generation.usageId,
+          summary: insight.summary,
+          sentiment: insight.sentiment,
+          risk_level: insight.riskLevel,
+          qualification_score: insight.qualificationScore,
+          extracted_fields: insight.extractedFields,
+          suggested_next_task: insight.suggestedNextTask,
+          suggested_stage: insight.suggestedStage,
+          source_last_message_at: conversationSourceLastMessageAt(
+            job.payload.source_last_message_at ?? conversation.last_message_at
+          ),
+          model,
+        },
+        { onConflict: 'account_id,conversation_id' }
+      );
+    if (insightError) throw insightError;
     await complete(job);
     return;
   }
