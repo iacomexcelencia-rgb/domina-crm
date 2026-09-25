@@ -15,6 +15,13 @@ import {
   parseConversationInsight,
 } from '../../src/lib/ai/conversation-insights';
 import { runManagedOpenAi } from '../../src/lib/ai/managed';
+import { runManagedTranscription } from '../../src/lib/ai/managed-transcription';
+import {
+  buildCrmSnapshot,
+  CRM_QUESTION_SYSTEM_PROMPT,
+  MANAGER_SUMMARY_SYSTEM_PROMPT,
+  snapshotMessage,
+} from '../../src/lib/ai/crm-intelligence';
 
 const enabled = process.env.DOMINA_JOBS_WORKER_ENABLED === 'true';
 if (!enabled) {
@@ -60,6 +67,7 @@ interface BackgroundJob {
 
 let stopping = false;
 let lastSalesScanAt = 0;
+let lastDailySummaryScanAt = 0;
 process.on('SIGTERM', () => {
   stopping = true;
 });
@@ -114,6 +122,66 @@ async function fail(job: BackgroundJob, reason: string) {
   if (error) console.error('[domina-jobs] failed to record job failure', error);
 }
 
+async function markAiArtifactFailed(job: BackgroundJob, reason: string) {
+  const mapping: Record<string, { table: string; payloadKey: string }> = {
+    ai_audio_transcription: {
+      table: 'ai_audio_transcriptions',
+      payloadKey: 'transcription_id',
+    },
+    ai_manager_daily_summary: {
+      table: 'ai_manager_daily_summaries',
+      payloadKey: 'summary_id',
+    },
+    ai_crm_question: { table: 'ai_crm_questions', payloadKey: 'question_id' },
+  };
+  const target = mapping[job.job_type];
+  if (!target) return;
+  const id = job.payload[target.payloadKey];
+  if (typeof id !== 'string') return;
+  const terminal = job.attempts >= job.max_attempts;
+  const { error } = await db
+    .from(target.table)
+    .update({
+      status: terminal ? 'failed' : 'queued',
+      error_code: reason.slice(0, 200),
+    })
+    .eq('id', id)
+    .eq('account_id', job.account_id);
+  if (error) {
+    console.error('[domina-jobs] failed to update AI artifact', error);
+  }
+}
+
+function audioDurationHint(payload: unknown, depth = 0): number | null {
+  if (!payload || typeof payload !== 'object' || depth > 4) return null;
+  for (const [key, value] of Object.entries(
+    payload as Record<string, unknown>
+  )) {
+    if (
+      ['seconds', 'duration', 'duration_seconds', 'durationSeconds'].includes(
+        key
+      ) &&
+      Number.isFinite(Number(value)) &&
+      Number(value) > 0
+    ) {
+      return Math.min(7_200, Number(value));
+    }
+    const nested = audioDurationHint(value, depth + 1);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+async function managedPolicyEnabled(accountId: string) {
+  const { data, error } = await db
+    .from('ai_account_policies')
+    .select('managed_ai_enabled')
+    .eq('account_id', accountId)
+    .single();
+  if (error) throw error;
+  return data.managed_ai_enabled === true;
+}
+
 async function processJob(job: BackgroundJob) {
   if (!(await accountCanRun(job))) {
     await fail(job, `Feature ${job.feature_key} is disabled for the account`);
@@ -151,7 +219,10 @@ async function processJob(job: BackgroundJob) {
   if (job.job_type === 'ai_conversation_summary') {
     const conversationId = job.payload.conversation_id;
     if (typeof conversationId !== 'string') {
-      await fail(job, 'ai_conversation_summary payload is missing conversation_id');
+      await fail(
+        job,
+        'ai_conversation_summary payload is missing conversation_id'
+      );
       return;
     }
 
@@ -192,7 +263,7 @@ async function processJob(job: BackgroundJob) {
       metadata: { source: 'domina_jobs' },
     });
     const insight = parseConversationInsight(generation.text);
-    const { error: insightError } = await db
+    const { data: savedInsight, error: insightError } = await db
       .from('ai_conversation_insights')
       .upsert(
         {
@@ -212,8 +283,186 @@ async function processJob(job: BackgroundJob) {
           model,
         },
         { onConflict: 'account_id,conversation_id' }
-      );
+      )
+      .select('id')
+      .single();
     if (insightError) throw insightError;
+    const { error: actionError } = await db.rpc(
+      'apply_ai_conversation_actions',
+      {
+        target_insight_id: savedInsight.id,
+        target_idempotency_prefix: `conversation-insight:${generation.usageId}`,
+      }
+    );
+    if (actionError) throw actionError;
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'ai_audio_transcription') {
+    const transcriptionId = job.payload.transcription_id;
+    const messageId = job.payload.message_id;
+    if (typeof transcriptionId !== 'string' || typeof messageId !== 'string') {
+      await fail(job, 'audio transcription payload is incomplete');
+      return;
+    }
+    if (!(await managedPolicyEnabled(job.account_id))) {
+      await fail(job, 'Managed AI policy is disabled');
+      return;
+    }
+
+    const { data: message, error: messageError } = await db
+      .from('messages')
+      .select(
+        'id,conversation_id,content_type,media_storage_path,media_mime_type,media_filename,provider_payload,conversation:conversations!inner(account_id,ai_disabled)'
+      )
+      .eq('id', messageId)
+      .eq('conversation.account_id', job.account_id)
+      .maybeSingle();
+    if (messageError) throw messageError;
+    const joinedConversation = Array.isArray(message?.conversation)
+      ? message.conversation[0]
+      : message?.conversation;
+    if (!message || !joinedConversation || message.content_type !== 'audio') {
+      await fail(job, 'Audio message does not belong to the job account');
+      return;
+    }
+    if (joinedConversation.ai_disabled || !message.media_storage_path) {
+      await fail(
+        job,
+        'Audio is unavailable or AI is disabled for the conversation'
+      );
+      return;
+    }
+
+    await db
+      .from('ai_audio_transcriptions')
+      .update({ status: 'processing', error_code: null })
+      .eq('id', transcriptionId)
+      .eq('account_id', job.account_id);
+    const { data: audio, error: audioError } = await db.storage
+      .from('whatsapp-mirror-media')
+      .download(message.media_storage_path);
+    if (audioError || !audio)
+      throw audioError ?? new Error('Audio download failed');
+
+    const model = process.env.DOMINA_AI_TRANSCRIPTION_MODEL || 'gpt-transcribe';
+    const result = await runManagedTranscription({
+      db,
+      accountId: job.account_id,
+      requestKey: `background-job:${job.id}`,
+      model,
+      audio,
+      filename: message.media_filename || `${message.id}.ogg`,
+      durationHintSeconds: audioDurationHint(message.provider_payload),
+      conversationId: message.conversation_id,
+      backgroundJobId: job.id,
+    });
+    const { error: updateError } = await db
+      .from('ai_audio_transcriptions')
+      .update({
+        status: 'completed',
+        transcript: result.text,
+        language: result.language,
+        duration_seconds: result.audioSeconds,
+        model,
+        usage_id: result.usageId,
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', transcriptionId)
+      .eq('account_id', job.account_id);
+    if (updateError) throw updateError;
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'ai_manager_daily_summary') {
+    const summaryId = job.payload.summary_id;
+    if (typeof summaryId !== 'string') {
+      await fail(job, 'daily summary payload is missing summary_id');
+      return;
+    }
+    const snapshot = await buildCrmSnapshot(db, job.account_id);
+    await db
+      .from('ai_manager_daily_summaries')
+      .update({ status: 'processing', metrics: snapshot, error_code: null })
+      .eq('id', summaryId)
+      .eq('account_id', job.account_id);
+    const model = process.env.DOMINA_AI_SUMMARY_MODEL || 'gpt-5.4-mini';
+    const generation = await runManagedOpenAi({
+      db,
+      accountId: job.account_id,
+      requestKey: `background-job:${job.id}`,
+      purpose: 'manager_daily_summary',
+      model,
+      systemPrompt: MANAGER_SUMMARY_SYSTEM_PROMPT,
+      messages: [{ role: 'user', content: snapshotMessage(snapshot) }],
+      backgroundJobId: job.id,
+      maxOutputTokens: 700,
+      metadata: { source: 'domina_jobs', summary_id: summaryId },
+    });
+    const { error: updateError } = await db
+      .from('ai_manager_daily_summaries')
+      .update({
+        status: 'completed',
+        summary: generation.text,
+        usage_id: generation.usageId,
+        model,
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', summaryId)
+      .eq('account_id', job.account_id);
+    if (updateError) throw updateError;
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'ai_crm_question') {
+    const questionId = job.payload.question_id;
+    if (typeof questionId !== 'string') {
+      await fail(job, 'CRM question payload is missing question_id');
+      return;
+    }
+    const { data: question, error: questionError } = await db
+      .from('ai_crm_questions')
+      .select('question')
+      .eq('id', questionId)
+      .eq('account_id', job.account_id)
+      .single();
+    if (questionError) throw questionError;
+    const snapshot = await buildCrmSnapshot(db, job.account_id);
+    await db
+      .from('ai_crm_questions')
+      .update({ status: 'processing', error_code: null })
+      .eq('id', questionId);
+    const model = process.env.DOMINA_AI_QUESTION_MODEL || 'gpt-5.4-mini';
+    const generation = await runManagedOpenAi({
+      db,
+      accountId: job.account_id,
+      requestKey: `background-job:${job.id}`,
+      purpose: 'crm_question',
+      model,
+      systemPrompt: CRM_QUESTION_SYSTEM_PROMPT,
+      messages: [
+        { role: 'user', content: snapshotMessage(snapshot) },
+        { role: 'user', content: `PERGUNTA DO GESTOR:\n${question.question}` },
+      ],
+      backgroundJobId: job.id,
+      maxOutputTokens: 800,
+      metadata: { source: 'domina_jobs', question_id: questionId },
+    });
+    const { error: updateError } = await db
+      .from('ai_crm_questions')
+      .update({
+        status: 'completed',
+        answer: generation.text,
+        usage_id: generation.usageId,
+        model,
+        completed_at: new Date().toISOString(),
+      })
+      .eq('id', questionId)
+      .eq('account_id', job.account_id);
+    if (updateError) throw updateError;
     await complete(job);
     return;
   }
@@ -235,6 +484,19 @@ async function drainOnce() {
     }
   }
 
+  if (Date.now() - lastDailySummaryScanAt >= 15 * 60_000) {
+    lastDailySummaryScanAt = Date.now();
+    const { error: summaryError } = await db.rpc(
+      'enqueue_due_ai_daily_summary_jobs'
+    );
+    if (summaryError) {
+      console.warn(
+        '[domina-jobs] daily AI summary scan skipped',
+        summaryError.message
+      );
+    }
+  }
+
   const { data, error } = await db.rpc('claim_background_jobs', {
     worker_id: workerId,
     batch_size: 10,
@@ -247,6 +509,7 @@ async function drainOnce() {
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       console.error('[domina-jobs] job failed', { jobId: job.id, reason });
+      await markAiArtifactFailed(job, reason);
       await fail(job, reason);
     }
   }
