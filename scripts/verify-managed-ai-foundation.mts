@@ -55,7 +55,6 @@ const { data: originalBalance, error: balanceReadError } = await db
 if (balanceReadError) throw balanceReadError
 
 let rateId: string | null = null
-const usageIds: string[] = []
 
 try {
   const { error: rolloutError } = await db
@@ -65,11 +64,42 @@ try {
     .eq('feature_key', 'crm_ai')
   if (rolloutError) throw rolloutError
 
-  const { error: policyError } = await db
-    .from('ai_account_policies')
-    .update({ managed_ai_enabled: true, monthly_included_credits: 100 })
-    .eq('account_id', accountId)
+  const { error: policyError } = await db.rpc('set_account_ai_policy', {
+    target_account_id: accountId,
+    target_managed_ai_enabled: true,
+    target_monthly_included_credits: 100,
+    target_spend_alert_percent: 80,
+    target_allow_fill_empty_fields: false,
+    target_allow_create_tasks: false,
+    target_allow_update_score: false,
+    target_allow_assign_responsible: false,
+    change_reason: testRun,
+  })
   if (policyError) throw policyError
+
+  const { error: packageError } = await db.rpc('grant_ai_credit_package', {
+    target_account_id: accountId,
+    target_credits: 25,
+    change_reason: testRun,
+  })
+  if (packageError) throw packageError
+
+  const [policyAudit, creditAudit] = await Promise.all([
+    db
+      .from('ai_policy_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('account_id', accountId)
+      .eq('reason', testRun),
+    db
+      .from('ai_credit_events')
+      .select('id', { count: 'exact', head: true })
+      .eq('account_id', accountId)
+      .eq('reason', testRun),
+  ])
+  if (policyAudit.error) throw policyAudit.error
+  if (creditAudit.error) throw creditAudit.error
+  assert.equal(policyAudit.count, 1)
+  assert.equal(creditAudit.count, 1)
 
   const { data: rate, error: rateError } = await db
     .from('ai_credit_rates')
@@ -99,7 +129,6 @@ try {
   const repeated = await reserve('idempotent', 10)
   if (repeated.error) throw repeated.error
   assert.equal(first.data.id, repeated.data.id)
-  usageIds.push(first.data.id)
 
   const firstClaim = await db.rpc('claim_ai_usage_execution', {
     target_usage_id: first.data.id,
@@ -131,15 +160,14 @@ try {
   assert.equal(Number(finalizedAgain.data.charged_credits), 5)
 
   const concurrent = await Promise.all([
-    reserve('concurrent-a', 60),
-    reserve('concurrent-b', 60),
+    reserve('concurrent-a', 61),
+    reserve('concurrent-b', 61),
   ])
   const successful = concurrent.filter((result) => !result.error)
   const rejected = concurrent.filter((result) => result.error)
   assert.equal(successful.length, 1)
   assert.equal(rejected.length, 1)
   assert.match(rejected[0].error!.message, /Insufficient AI credits/)
-  usageIds.push(successful[0].data.id)
 
   const canceled = await db.rpc('finalize_ai_usage', {
     target_usage_id: successful[0].data.id,
@@ -165,13 +193,26 @@ try {
       exclusiveExecutionClaim: true,
       concurrentOverspendBlocked: true,
       finalizationIdempotent: true,
+      policyAuditRecorded: true,
+      creditPackageAuditRecorded: true,
       residualReservedCredits: 0,
     }),
   )
 } finally {
-  if (usageIds.length > 0) {
-    await db.from('ai_usage_ledger').delete().in('id', usageIds)
-  }
+  await db
+    .from('ai_usage_ledger')
+    .delete()
+    .contains('metadata', { test_run: testRun })
+  await db
+    .from('ai_credit_events')
+    .delete()
+    .eq('account_id', accountId)
+    .eq('reason', testRun)
+  await db
+    .from('ai_policy_events')
+    .delete()
+    .eq('account_id', accountId)
+    .eq('reason', testRun)
   if (originalBalance) {
     await db
       .from('ai_credit_balances')
