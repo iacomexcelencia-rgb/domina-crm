@@ -11,6 +11,9 @@ const enableCrmAi = process.argv.includes('--enable-crm-ai');
 const enableAdvancedAnalytics = process.argv.includes(
   '--enable-advanced-analytics'
 );
+const enableGoogleIntegrations = process.argv.includes(
+  '--enable-google-integrations'
+);
 const configureManagedAiPreview = process.argv.includes(
   '--configure-managed-ai-preview'
 );
@@ -22,6 +25,7 @@ const enabledFeatures = [
   ...(enableSalesActions ? ['sales_actions'] : []),
   ...(enableCrmAi ? ['crm_ai'] : []),
   ...(enableAdvancedAnalytics ? ['advanced_analytics'] : []),
+  ...(enableGoogleIntegrations ? ['google_integrations'] : []),
 ];
 
 if (!url || !serviceRoleKey || !email) {

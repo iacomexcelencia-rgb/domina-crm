@@ -95,6 +95,11 @@ const AVAILABLE_ADVANCED_FEATURES = [
   { key: 'flows', label: 'Fluxos' },
   { key: 'agents', label: 'Agentes IA' },
   { key: 'sales_actions', label: 'Próxima ação comercial' },
+  { key: 'crm_ai', label: 'IA gerenciada' },
+  { key: 'advanced_analytics', label: 'Analytics avançado' },
+  { key: 'google_integrations', label: 'Google e agendamento' },
+  { key: 'commercial_proposals', label: 'Propostas comerciais' },
+  { key: 'omnichannel', label: 'Omnichannel' },
 ] as const;
 
 function generateTemporaryPassword() {

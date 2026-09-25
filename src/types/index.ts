@@ -167,25 +167,22 @@ export interface ContactAppointment {
   kind: ContactAppointmentKind;
   title: string;
   scheduled_at: string;
+  duration_minutes?: number;
+  ends_at?: string;
   timezone: string;
   details?: string | null;
   status: ContactAppointmentStatus;
+  origin?: 'domina' | 'google' | 'public_booking';
+  last_external_sync_at?: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export type SalesTaskType =
-  | 'call'
-  | 'message'
-  | 'meeting'
-  | 'follow_up'
-  | 'other';
+  'call' | 'message' | 'meeting' | 'follow_up' | 'other';
 export type SalesTaskPriority = 'low' | 'normal' | 'high' | 'urgent';
 export type SalesTaskStatus =
-  | 'open'
-  | 'in_progress'
-  | 'completed'
-  | 'cancelled';
+  'open' | 'in_progress' | 'completed' | 'cancelled';
 export type SalesTaskOrigin = 'manual' | 'automation' | 'ai' | 'system';
 
 export interface SalesTask {
@@ -213,11 +210,7 @@ export interface SalesTask {
 }
 
 export type SalesQueueReason =
-  | 'unassigned'
-  | 'no_next_action'
-  | 'overdue'
-  | 'stalled'
-  | 'planned';
+  'unassigned' | 'no_next_action' | 'overdue' | 'stalled' | 'planned';
 
 export interface SalesWorkQueueItem {
   account_id: string;

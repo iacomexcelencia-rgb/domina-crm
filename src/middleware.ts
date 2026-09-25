@@ -124,6 +124,7 @@ export async function middleware(request: NextRequest) {
     '/settings',
     '/flows',
     '/agents',
+    '/integrations',
     '/notifications',
     '/billing',
     '/checkout',
@@ -145,6 +146,7 @@ export async function middleware(request: NextRequest) {
     '/api/ai',
     '/api/automations',
     '/api/flows',
+    '/api/integrations',
     '/api/lead-intake',
     '/api/platform',
     '/api/radar',
@@ -173,6 +175,7 @@ export async function middleware(request: NextRequest) {
       ['/api/analytics', 'advanced_analytics'],
       ['/api/automations', 'automations'],
       ['/api/flows', 'flows'],
+      ['/api/integrations', 'google_integrations'],
       ['/api/sales', 'sales_actions'],
       ['/api/whatsapp/broadcast', 'broadcasts'],
     ] as const

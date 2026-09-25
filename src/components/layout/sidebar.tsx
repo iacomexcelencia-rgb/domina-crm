@@ -21,6 +21,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  PlugZap,
   Radar,
   Receipt,
   Settings,
@@ -116,6 +117,12 @@ const advancedNavItems: NavItem[] = [
   },
   { href: '/flows', label: 'Fluxos', icon: Workflow, feature: 'flows' },
   { href: '/agents', label: 'Agentes IA', icon: Bot, feature: 'agents' },
+  {
+    href: '/integrations',
+    label: 'Google',
+    icon: PlugZap,
+    feature: 'google_integrations',
+  },
 ];
 
 const bottomNavItems = [

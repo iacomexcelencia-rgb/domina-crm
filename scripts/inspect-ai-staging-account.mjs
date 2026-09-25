@@ -57,7 +57,12 @@ const [
     .from('account_feature_rollouts')
     .select('feature_key,is_enabled')
     .eq('account_id', accountId)
-    .in('feature_key', ['sales_actions', 'crm_ai', 'advanced_analytics']),
+    .in('feature_key', [
+      'sales_actions',
+      'crm_ai',
+      'advanced_analytics',
+      'google_integrations',
+    ]),
   admin
     .from('ai_account_policies')
     .select(

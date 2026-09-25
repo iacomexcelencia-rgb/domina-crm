@@ -22,6 +22,10 @@ import {
   MANAGER_SUMMARY_SYSTEM_PROMPT,
   snapshotMessage,
 } from '../../src/lib/ai/crm-intelligence';
+import {
+  pushAppointmentToGoogle,
+  syncGoogleConnection,
+} from '../../src/lib/integrations/google/sync';
 
 const enabled = process.env.DOMINA_JOBS_WORKER_ENABLED === 'true';
 if (!enabled) {
@@ -68,6 +72,7 @@ interface BackgroundJob {
 let stopping = false;
 let lastSalesScanAt = 0;
 let lastDailySummaryScanAt = 0;
+let lastGoogleSyncScanAt = 0;
 process.on('SIGTERM', () => {
   stopping = true;
 });
@@ -211,6 +216,44 @@ async function processJob(job: BackgroundJob) {
         job.payload.context && typeof job.payload.context === 'object'
           ? (job.payload.context as AutomationContext)
           : undefined,
+    });
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'google_calendar_push') {
+    const appointmentId = job.payload.appointment_id;
+    const userId = job.payload.user_id;
+    const action = job.payload.action;
+    if (
+      typeof appointmentId !== 'string' ||
+      typeof userId !== 'string' ||
+      (action !== 'upsert' && action !== 'delete')
+    ) {
+      await fail(job, 'google_calendar_push payload is incomplete');
+      return;
+    }
+    await pushAppointmentToGoogle({
+      db,
+      accountId: job.account_id,
+      appointmentId,
+      userId,
+      action,
+    });
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'google_sync') {
+    const calendarLinkId = job.payload.calendar_link_id;
+    if (typeof calendarLinkId !== 'string') {
+      await fail(job, 'google_sync payload is missing calendar_link_id');
+      return;
+    }
+    await syncGoogleConnection({
+      db,
+      accountId: job.account_id,
+      calendarLinkId,
     });
     await complete(job);
     return;
@@ -471,6 +514,19 @@ async function processJob(job: BackgroundJob) {
 }
 
 async function drainOnce() {
+  if (Date.now() - lastGoogleSyncScanAt >= 5 * 60_000) {
+    lastGoogleSyncScanAt = Date.now();
+    const { error: googleSyncError } = await db.rpc(
+      'enqueue_due_google_sync_jobs'
+    );
+    if (googleSyncError) {
+      console.warn(
+        '[domina-jobs] Google sync scan skipped',
+        googleSyncError.message
+      );
+    }
+  }
+
   if (Date.now() - lastSalesScanAt >= 60_000) {
     lastSalesScanAt = Date.now();
     const { error: enqueueError } = await db.rpc(

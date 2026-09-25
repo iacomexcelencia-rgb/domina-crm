@@ -194,6 +194,20 @@ describe('middleware — refreshed auth cookies survive redirects', () => {
     });
   });
 
+  it('keeps Google integration APIs locked for Base accounts', async () => {
+    mockUser = { id: 'user-1' };
+
+    const res = await middleware(
+      new NextRequest('https://app.test/api/integrations/google/status')
+    );
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      code: 'account_feature_disabled',
+      feature: 'google_integrations',
+    });
+  });
+
   it('redirects a signed-in user with an invite token to /join/<token>', async () => {
     mockUser = { id: 'user-1' };
     refreshedCookies = [ROTATED];
