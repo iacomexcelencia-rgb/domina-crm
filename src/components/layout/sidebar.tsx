@@ -10,6 +10,7 @@ import { useTotalUnread } from '@/hooks/use-total-unread';
 import { useUnreadNotifications } from '@/hooks/use-unread-notifications';
 import {
   Bell,
+  BarChart3,
   Bot,
   CalendarDays,
   Crown,
@@ -95,6 +96,12 @@ const navItems: NavItem[] = [
 ];
 
 const advancedNavItems: NavItem[] = [
+  {
+    href: '/analytics',
+    label: 'Analytics',
+    icon: BarChart3,
+    feature: 'advanced_analytics',
+  },
   {
     href: '/broadcasts',
     label: 'Campanhas',

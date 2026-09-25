@@ -141,6 +141,7 @@ export async function middleware(request: NextRequest) {
 
   const authedApiPrefixes = [
     '/api/account',
+    '/api/analytics',
     '/api/ai',
     '/api/automations',
     '/api/flows',
@@ -169,6 +170,7 @@ export async function middleware(request: NextRequest) {
   const featureForApiPath = (
     [
       ['/api/ai', 'agents'],
+      ['/api/analytics', 'advanced_analytics'],
       ['/api/automations', 'automations'],
       ['/api/flows', 'flows'],
       ['/api/sales', 'sales_actions'],

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Bell,
+  BarChart3,
   Bot,
   CalendarDays,
   CreditCard,
@@ -46,6 +47,12 @@ const MORE_ITEMS = [
 ] as const;
 
 const ADMIN_ITEMS = [
+  {
+    href: '/analytics',
+    label: 'Analytics',
+    icon: BarChart3,
+    feature: 'advanced_analytics',
+  },
   {
     href: '/broadcasts',
     label: 'Campanhas',

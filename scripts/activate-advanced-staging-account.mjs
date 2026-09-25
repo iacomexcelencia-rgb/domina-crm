@@ -4,12 +4,15 @@ const url = process.env.STAGING_SUPABASE_URL;
 const serviceRoleKey = process.env.STAGING_SUPABASE_SERVICE_ROLE_KEY;
 const email = process.argv[2]?.trim().toLowerCase();
 const activateInternalBilling = process.argv.includes(
-  '--activate-internal-billing',
+  '--activate-internal-billing'
 );
 const enableSalesActions = process.argv.includes('--enable-sales-actions');
 const enableCrmAi = process.argv.includes('--enable-crm-ai');
+const enableAdvancedAnalytics = process.argv.includes(
+  '--enable-advanced-analytics'
+);
 const configureManagedAiPreview = process.argv.includes(
-  '--configure-managed-ai-preview',
+  '--configure-managed-ai-preview'
 );
 const enabledFeatures = [
   'broadcasts',
@@ -18,6 +21,7 @@ const enabledFeatures = [
   'agents',
   ...(enableSalesActions ? ['sales_actions'] : []),
   ...(enableCrmAi ? ['crm_ai'] : []),
+  ...(enableAdvancedAnalytics ? ['advanced_analytics'] : []),
 ];
 
 if (!url || !serviceRoleKey || !email) {
@@ -106,9 +110,7 @@ for (const featureKey of enabledFeatures) {
 
 if (configureManagedAiPreview) {
   if (!enableCrmAi) {
-    throw new Error(
-      '--configure-managed-ai-preview requires --enable-crm-ai',
-    );
+    throw new Error('--configure-managed-ai-preview requires --enable-crm-ai');
   }
 
   const { error } = await admin.rpc('set_account_ai_policy', {

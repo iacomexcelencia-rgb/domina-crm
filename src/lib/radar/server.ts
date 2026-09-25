@@ -670,6 +670,28 @@ export async function convertProspect(
     recordUsage(ctx.supabase, ctx, "convert"),
   ]);
 
+  // Part 3 attribution is intentionally best-effort and feature-gated in the
+  // database. Radar conversion must keep working for Base accounts, while an
+  // Advanced Analytics account receives a 100%-confidence source reference.
+  const { error: attributionError } = await ctx.supabase.rpc(
+    "record_deal_attribution",
+    {
+      target_deal_id: deal.id,
+      target_source_type: "radar",
+      target_source_id: prospect.id,
+      target_channel_key: null,
+      target_evidence_type: "radar_conversion_reference",
+      target_confidence: 100,
+      target_evidence: { converted_at: convertedAt },
+    },
+  );
+  if (attributionError) {
+    console.warn("[radar] deal attribution was not recorded:", {
+      dealId: deal.id,
+      code: attributionError.code,
+    });
+  }
+
   return { prospect: updated as RadarProspect, contactId, dealId: deal.id };
 }
 

@@ -58,6 +58,12 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+@layer components {
+  .analytics-input {
+    @apply border-border bg-background text-foreground focus:border-primary focus:ring-primary/20 h-10 w-full rounded-lg border px-3 text-sm transition outline-none focus:ring-2;
+  }
+}
+
 /* ============================================================
  * THEMING — two orthogonal dimensions
  *

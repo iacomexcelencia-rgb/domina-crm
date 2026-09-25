@@ -180,6 +180,20 @@ describe('middleware — refreshed auth cookies survive redirects', () => {
     expect(res.headers.get('x-middleware-next')).toBe('1');
   });
 
+  it('keeps advanced analytics APIs locked for Base accounts', async () => {
+    mockUser = { id: 'user-1' };
+
+    const res = await middleware(
+      new NextRequest('https://app.test/api/analytics/advanced')
+    );
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toMatchObject({
+      code: 'account_feature_disabled',
+      feature: 'advanced_analytics',
+    });
+  });
+
   it('redirects a signed-in user with an invite token to /join/<token>', async () => {
     mockUser = { id: 'user-1' };
     refreshedCookies = [ROTATED];
