@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { createClient } from '@supabase/supabase-js';
+import WebSocket from 'ws';
 import {
   runAutomationsForTrigger,
   type AutomationContext,
@@ -32,6 +33,11 @@ const pollIntervalMs = Math.max(
 );
 const db = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false, autoRefreshToken: false },
+  realtime: {
+    // `ws` is runtime-compatible with the browser constructor expected by
+    // Supabase, but its Node typings expose additional overloads.
+    transport: WebSocket as unknown as typeof globalThis.WebSocket,
+  },
 });
 
 interface BackgroundJob {
