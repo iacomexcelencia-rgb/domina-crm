@@ -795,6 +795,12 @@ export default function HomePage() {
               <Link href="/login">Entrar</Link>
               <Link href="/signup">Criar conta</Link>
             </div>
+            <div>
+              <strong>Legal</strong>
+              <Link href="/privacidade">Privacidade</Link>
+              <Link href="/termos">Termos</Link>
+              <Link href="/exclusao-de-dados">Exclusão de dados</Link>
+            </div>
           </div>
 
           <div className={styles.footerPartners}>

@@ -26,6 +26,10 @@ import {
   pushAppointmentToGoogle,
   syncGoogleConnection,
 } from '../../src/lib/integrations/google/sync';
+import {
+  pushAppointmentToMicrosoft,
+  syncMicrosoftConnection,
+} from '../../src/lib/integrations/microsoft/sync';
 
 const enabled = process.env.DOMINA_JOBS_WORKER_ENABLED === 'true';
 if (!enabled) {
@@ -73,6 +77,7 @@ let stopping = false;
 let lastSalesScanAt = 0;
 let lastDailySummaryScanAt = 0;
 let lastGoogleSyncScanAt = 0;
+let lastMicrosoftSyncScanAt = 0;
 process.on('SIGTERM', () => {
   stopping = true;
 });
@@ -251,6 +256,44 @@ async function processJob(job: BackgroundJob) {
       return;
     }
     await syncGoogleConnection({
+      db,
+      accountId: job.account_id,
+      calendarLinkId,
+    });
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'microsoft_calendar_push') {
+    const appointmentId = job.payload.appointment_id;
+    const userId = job.payload.user_id;
+    const action = job.payload.action;
+    if (
+      typeof appointmentId !== 'string' ||
+      typeof userId !== 'string' ||
+      (action !== 'upsert' && action !== 'delete')
+    ) {
+      await fail(job, 'microsoft_calendar_push payload is incomplete');
+      return;
+    }
+    await pushAppointmentToMicrosoft({
+      db,
+      accountId: job.account_id,
+      appointmentId,
+      userId,
+      action,
+    });
+    await complete(job);
+    return;
+  }
+
+  if (job.job_type === 'microsoft_sync') {
+    const calendarLinkId = job.payload.calendar_link_id;
+    if (typeof calendarLinkId !== 'string') {
+      await fail(job, 'microsoft_sync payload is missing calendar_link_id');
+      return;
+    }
+    await syncMicrosoftConnection({
       db,
       accountId: job.account_id,
       calendarLinkId,
@@ -523,6 +566,19 @@ async function drainOnce() {
       console.warn(
         '[domina-jobs] Google sync scan skipped',
         googleSyncError.message
+      );
+    }
+  }
+
+  if (Date.now() - lastMicrosoftSyncScanAt >= 5 * 60_000) {
+    lastMicrosoftSyncScanAt = Date.now();
+    const { error: microsoftSyncError } = await db.rpc(
+      'enqueue_due_microsoft_sync_jobs'
+    );
+    if (microsoftSyncError) {
+      console.warn(
+        '[domina-jobs] Microsoft sync scan skipped',
+        microsoftSyncError.message
       );
     }
   }

@@ -111,8 +111,18 @@ export async function POST(request: Request) {
     }
     let calendarLinkId =
       typeof body?.calendarLinkId === 'string' ? body.calendarLinkId : null;
+    let microsoftCalendarLinkId =
+      typeof body?.microsoftCalendarLinkId === 'string'
+        ? body.microsoftCalendarLinkId
+        : null;
+    const calendarProvider =
+      body?.calendarProvider === 'microsoft'
+        ? 'microsoft'
+        : body?.calendarProvider === 'none'
+          ? 'none'
+          : 'google';
     const admin = supabaseAdmin();
-    if (calendarLinkId) {
+    if (calendarProvider === 'google' && calendarLinkId) {
       const { data: calendar } = await admin
         .from('google_calendar_links')
         .select('id')
@@ -122,7 +132,7 @@ export async function POST(request: Request) {
         .maybeSingle();
       if (!calendar) calendarLinkId = null;
     }
-    if (!calendarLinkId) {
+    if (calendarProvider === 'google' && !calendarLinkId) {
       const { data: calendar } = await admin
         .from('google_calendar_links')
         .select('id')
@@ -132,12 +142,35 @@ export async function POST(request: Request) {
         .maybeSingle();
       calendarLinkId = calendar?.id || null;
     }
+    if (calendarProvider === 'microsoft' && microsoftCalendarLinkId) {
+      const { data: calendar } = await admin
+        .from('microsoft_calendar_links')
+        .select('id')
+        .eq('id', microsoftCalendarLinkId)
+        .eq('account_id', context.accountId)
+        .eq('user_id', context.userId)
+        .maybeSingle();
+      if (!calendar) microsoftCalendarLinkId = null;
+    }
+    if (calendarProvider === 'microsoft' && !microsoftCalendarLinkId) {
+      const { data: calendar } = await admin
+        .from('microsoft_calendar_links')
+        .select('id')
+        .eq('account_id', context.accountId)
+        .eq('user_id', context.userId)
+        .eq('is_primary', true)
+        .maybeSingle();
+      microsoftCalendarLinkId = calendar?.id || null;
+    }
+    if (calendarProvider !== 'google') calendarLinkId = null;
+    if (calendarProvider !== 'microsoft') microsoftCalendarLinkId = null;
     const { data, error } = await context.supabase
       .from('booking_types')
       .insert({
         account_id: context.accountId,
         owner_user_id: context.userId,
         calendar_link_id: calendarLinkId,
+        microsoft_calendar_link_id: microsoftCalendarLinkId,
         name,
         description: description || null,
         duration_minutes: integer(body?.durationMinutes, 30, 5, 480),

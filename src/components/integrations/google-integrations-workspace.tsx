@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   CalendarClock,
   CheckCircle2,
@@ -27,6 +28,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { MicrosoftIntegrationsPanel } from './microsoft-integrations-panel';
 
 interface GoogleStatus {
   configured: boolean;
@@ -107,6 +109,9 @@ export function GoogleIntegrationsWorkspace() {
   const [bookingConfirmation, setBookingConfirmation] = useState(
     'Agendamento confirmado. Até breve!'
   );
+  const [bookingCalendarProvider, setBookingCalendarProvider] = useState<
+    'google' | 'microsoft' | 'none'
+  >('google');
   const [emailTo, setEmailTo] = useState('');
   const [emailSubject, setEmailSubject] = useState('');
   const [emailText, setEmailText] = useState('');
@@ -244,6 +249,7 @@ export function GoogleIntegrationsWorkspace() {
           ])
         ),
         confirmationMessage: bookingConfirmation,
+        calendarProvider: bookingCalendarProvider,
       }),
     });
     const body = await response.json().catch(() => ({}));
@@ -336,10 +342,12 @@ export function GoogleIntegrationsWorkspace() {
             <p className="mb-2 text-[11px] font-semibold tracking-[0.18em] text-[oklch(0.82_0.12_82)] uppercase">
               DOMINA Avançado · Parte 4
             </p>
-            <h1 className="text-3xl font-bold">Google e agendamento</h1>
+            <h1 className="text-3xl font-bold">
+              E-mail, calendários e agendamento
+            </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-white/68">
-              Gmail, Calendar e reservas públicas unidos à Agenda e aos contatos
-              do CRM.
+              Google, Microsoft 365 e reservas públicas unidos à Agenda e aos
+              contatos do CRM.
             </p>
           </div>
           <Button
@@ -353,6 +361,30 @@ export function GoogleIntegrationsWorkspace() {
           </Button>
         </div>
       </header>
+
+      <div className="text-muted-foreground rounded-2xl border border-blue-500/20 bg-blue-500/5 px-5 py-4 text-sm leading-6">
+        <p>
+          O DOMINA usa os dados autorizados do Google somente para exibir e
+          sincronizar e-mails e compromissos dentro do CRM. Não vendemos esses
+          dados, não os usamos para publicidade e os tokens permanecem
+          criptografados no servidor. Você pode desconectar a conta a qualquer
+          momento.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs font-semibold">
+          <Link className="text-primary hover:underline" href="/privacidade">
+            Política de Privacidade
+          </Link>
+          <Link className="text-primary hover:underline" href="/termos">
+            Termos de Uso
+          </Link>
+          <Link
+            className="text-primary hover:underline"
+            href="/exclusao-de-dados"
+          >
+            Exclusão de dados
+          </Link>
+        </div>
+      </div>
 
       <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
         <Card>
@@ -590,6 +622,26 @@ export function GoogleIntegrationsWorkspace() {
               />
             </div>
             <div className="space-y-2">
+              <Label>Calendário da reserva</Label>
+              <select
+                className="analytics-input w-full"
+                value={bookingCalendarProvider}
+                onChange={(event) =>
+                  setBookingCalendarProvider(
+                    event.target.value as 'google' | 'microsoft' | 'none'
+                  )
+                }
+              >
+                <option value="google">Google Calendar principal</option>
+                <option value="microsoft">Outlook Calendar principal</option>
+                <option value="none">Somente Agenda DOMINA</option>
+              </select>
+              <p className="text-muted-foreground text-xs">
+                Se o provedor ainda não estiver conectado, a reserva permanece
+                segura somente na Agenda do DOMINA.
+              </p>
+            </div>
+            <div className="space-y-2">
               <Label>Mensagem de confirmação</Label>
               <Input
                 value={bookingConfirmation}
@@ -783,6 +835,8 @@ export function GoogleIntegrationsWorkspace() {
           </CardContent>
         </Card>
       </div>
+
+      <MicrosoftIntegrationsPanel />
     </div>
   );
 }

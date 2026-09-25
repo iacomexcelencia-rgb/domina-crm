@@ -8,6 +8,12 @@ import type {
   GoogleCalendarLinkRow,
   GoogleConnectionRow,
 } from '@/lib/integrations/google/types';
+import { getMicrosoftAccessToken } from '@/lib/integrations/microsoft/client';
+import { queryMicrosoftBusy } from '@/lib/integrations/microsoft/sync';
+import type {
+  MicrosoftCalendarLinkRow,
+  MicrosoftConnectionRow,
+} from '@/lib/integrations/microsoft/types';
 import { generateAvailableSlots, isValidAvailability } from './slots';
 
 export interface BookingTypeRow {
@@ -15,6 +21,7 @@ export interface BookingTypeRow {
   account_id: string;
   owner_user_id: string;
   calendar_link_id: string | null;
+  microsoft_calendar_link_id: string | null;
   name: string;
   description: string | null;
   duration_minutes: number;
@@ -109,6 +116,41 @@ export async function bookingAvailability(input: {
           timeZone: input.bookingType.timezone,
         });
         busy.push(...googleBusy);
+      }
+    }
+  }
+
+  if (input.bookingType.microsoft_calendar_link_id) {
+    const { data: calendar, error: calendarError } = await input.db
+      .from('microsoft_calendar_links')
+      .select('*')
+      .eq('id', input.bookingType.microsoft_calendar_link_id)
+      .eq('account_id', input.bookingType.account_id)
+      .eq('sync_enabled', true)
+      .maybeSingle();
+    if (calendarError) throw calendarError;
+    if (calendar) {
+      const typedCalendar = calendar as MicrosoftCalendarLinkRow;
+      const { data: connection, error: connectionError } = await input.db
+        .from('external_connections')
+        .select('*')
+        .eq('id', typedCalendar.connection_id)
+        .eq('account_id', input.bookingType.account_id)
+        .eq('status', 'active')
+        .maybeSingle();
+      if (connectionError) throw connectionError;
+      if (connection) {
+        const accessToken = await getMicrosoftAccessToken(
+          input.db,
+          connection as MicrosoftConnectionRow
+        );
+        const microsoftBusy = await queryMicrosoftBusy({
+          accessToken,
+          calendarId: typedCalendar.external_calendar_id,
+          start: range.start,
+          end: range.end,
+        });
+        busy.push(...microsoftBusy);
       }
     }
   }
