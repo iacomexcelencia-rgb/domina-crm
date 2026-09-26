@@ -1,6 +1,6 @@
 # DOMINA Avançado — status e pendências
 
-Última atualização: 25 de setembro de 2026.
+Última atualização: 26 de setembro de 2026.
 
 ## Regras permanentes de segurança
 
