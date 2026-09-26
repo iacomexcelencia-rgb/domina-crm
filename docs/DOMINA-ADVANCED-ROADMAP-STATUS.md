@@ -66,7 +66,7 @@ Implementado no código:
 Pendências da Parte 5:
 
 - Migração aplicada no Supabase de homologação `ovrgampkdffguhkwqgym` em 25/09/2026; falta concluir a homologação funcional com dados fictícios.
-- Ativar `commercial_proposals` somente para a conta interna de testes.
+- `commercial_proposals` ativado em 26/09/2026 somente para `iacomexcelencia@gmail.com` no projeto de homologação; a consulta confirmou `advanced = true` e `feature_enabled = true` em uma única conta.
 - Publicar uma versão de homologação na Vercel e validar o fluxo completo no navegador.
 - Conectar uma conta Asaas Sandbox da empresa de teste; nenhuma credencial foi cadastrada até agora.
 - Homologar cobrança única e parcelada com valores fictícios no Sandbox.
