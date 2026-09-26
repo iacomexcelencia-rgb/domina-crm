@@ -33,6 +33,7 @@ const pageTitles: Record<string, string> = {
   '/automations': 'Automacoes',
   '/settings': 'Configuracoes',
   '/billing': 'Assinatura',
+  '/commercial': 'Catálogo e propostas',
   '/admin': 'Admin global',
   '/checkout': 'Checkout',
 };

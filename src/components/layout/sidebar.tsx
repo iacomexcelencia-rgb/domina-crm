@@ -14,6 +14,7 @@ import {
   Bot,
   CalendarDays,
   Crown,
+  FileText,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -122,6 +123,12 @@ const advancedNavItems: NavItem[] = [
     label: 'Google',
     icon: PlugZap,
     feature: 'google_integrations',
+  },
+  {
+    href: '/commercial',
+    label: 'Propostas',
+    icon: FileText,
+    feature: 'commercial_proposals',
   },
 ];
 

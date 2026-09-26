@@ -1,7 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 
-const url = process.env.STAGING_SUPABASE_URL;
-const serviceRoleKey = process.env.STAGING_SUPABASE_SERVICE_ROLE_KEY;
+const url =
+  process.env.STAGING_SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
+const serviceRoleKey =
+  process.env.STAGING_SUPABASE_SERVICE_ROLE_KEY ??
+  process.env.SUPABASE_SERVICE_ROLE_KEY;
 const email = process.argv[2]?.trim().toLowerCase();
 const activateInternalBilling = process.argv.includes(
   '--activate-internal-billing'
@@ -14,6 +17,9 @@ const enableAdvancedAnalytics = process.argv.includes(
 const enableGoogleIntegrations = process.argv.includes(
   '--enable-google-integrations'
 );
+const enableCommercialProposals =
+  process.argv.includes('--enable-commercial-proposals') ||
+  process.argv.includes('commercial-proposals');
 const configureManagedAiPreview = process.argv.includes(
   '--configure-managed-ai-preview'
 );
@@ -26,6 +32,7 @@ const enabledFeatures = [
   ...(enableCrmAi ? ['crm_ai'] : []),
   ...(enableAdvancedAnalytics ? ['advanced_analytics'] : []),
   ...(enableGoogleIntegrations ? ['google_integrations'] : []),
+  ...(enableCommercialProposals ? ['commercial_proposals'] : []),
 ];
 
 if (!url || !serviceRoleKey || !email) {

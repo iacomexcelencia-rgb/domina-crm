@@ -8,6 +8,7 @@ import {
   Bot,
   CalendarDays,
   CreditCard,
+  FileText,
   GitBranch,
   LayoutDashboard,
   Megaphone,
@@ -73,6 +74,12 @@ const ADMIN_ITEMS = [
     label: 'Google',
     icon: PlugZap,
     feature: 'google_integrations',
+  },
+  {
+    href: '/commercial',
+    label: 'Propostas',
+    icon: FileText,
+    feature: 'commercial_proposals',
   },
 ] as const;
 
