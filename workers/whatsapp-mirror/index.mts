@@ -82,6 +82,18 @@ type MirrorGroupOutboundJob = {
   attempts: number | string;
 };
 
+type MirrorReadReceiptJob = {
+  id: string;
+  account_id: string;
+  whatsapp_config_id: string;
+  conversation_id: string;
+  message_id: string;
+  provider_message_id: string;
+  remote_jid: string;
+  participant: string | null;
+  attempts: number | string;
+};
+
 type MirrorSession = {
   accountId: string;
   configId: string;
@@ -456,6 +468,120 @@ async function processGroupOutboundJobs() {
       logger.error(
         { error, jobId: job.id, accountId: job.account_id, attempt },
         'DOMINA Mirror group send failed'
+      );
+    }
+  }
+}
+
+async function fetchQueuedReadReceiptJobs(): Promise<MirrorReadReceiptJob[]> {
+  const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+  await supabase
+    .from('mirror_read_receipt_jobs')
+    .update({ status: 'queued', claimed_at: null })
+    .eq('status', 'processing')
+    .lt('claimed_at', staleBefore);
+
+  const { data, error } = await supabase
+    .from('mirror_read_receipt_jobs')
+    .select(
+      'id, account_id, whatsapp_config_id, conversation_id, message_id, provider_message_id, remote_jid, participant, attempts'
+    )
+    .eq('status', 'queued')
+    .order('created_at', { ascending: true })
+    .limit(50);
+
+  if (error) {
+    throw new Error(
+      `Falha ao carregar confirmacoes de leitura: ${error.message}`
+    );
+  }
+  return (data || []) as MirrorReadReceiptJob[];
+}
+
+async function processReadReceiptJobs() {
+  const jobs = await fetchQueuedReadReceiptJobs();
+  for (const job of jobs) {
+    const session = sessions.get(job.whatsapp_config_id);
+    if (!session || !isCurrentSession(session) || !session.connected) continue;
+
+    const attempt = Number(job.attempts || 0) + 1;
+    const { data: claimed, error: claimError } = await supabase
+      .from('mirror_read_receipt_jobs')
+      .update({
+        status: 'processing',
+        attempts: attempt,
+        claimed_at: new Date().toISOString(),
+        last_error: null,
+      })
+      .eq('id', job.id)
+      .eq('status', 'queued')
+      .select('id')
+      .maybeSingle();
+
+    if (claimError) {
+      logger.error(
+        { error: claimError, jobId: job.id },
+        'failed to claim Mirror read receipt job'
+      );
+      continue;
+    }
+    if (!claimed) continue;
+
+    try {
+      const { data: config, error: configError } = await supabase
+        .from('whatsapp_config')
+        .select('send_read_receipts')
+        .eq('id', job.whatsapp_config_id)
+        .eq('account_id', job.account_id)
+        .maybeSingle();
+      if (configError) throw configError;
+
+      if (config?.send_read_receipts !== true) {
+        await supabase
+          .from('mirror_read_receipt_jobs')
+          .update({
+            status: 'skipped',
+            completed_at: new Date().toISOString(),
+            last_error: null,
+          })
+          .eq('id', job.id);
+        continue;
+      }
+
+      await session.socket.readMessages([
+        {
+          id: job.provider_message_id,
+          remoteJid: job.remote_jid,
+          fromMe: false,
+          ...(job.participant ? { participant: job.participant } : {}),
+        },
+      ]);
+
+      const { error: completeError } = await supabase
+        .from('mirror_read_receipt_jobs')
+        .update({
+          status: 'sent',
+          completed_at: new Date().toISOString(),
+          last_error: null,
+        })
+        .eq('id', job.id);
+      if (completeError) throw completeError;
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : 'Falha desconhecida.';
+      const permanentlyFailed = attempt >= 3;
+      await supabase
+        .from('mirror_read_receipt_jobs')
+        .update({
+          status: permanentlyFailed ? 'failed' : 'queued',
+          claimed_at: null,
+          completed_at: permanentlyFailed ? new Date().toISOString() : null,
+          last_error: errorMessage.slice(0, 500),
+        })
+        .eq('id', job.id);
+      logger.error(
+        { error, jobId: job.id, accountId: job.account_id, attempt },
+        'DOMINA Mirror read receipt failed'
       );
     }
   }
@@ -1369,7 +1495,7 @@ async function persistMirrorMedia(
   type: string,
   scope: string
 ) {
-  if (type !== 'document' && type !== 'audio') return null;
+  if (!['image', 'video', 'document', 'audio'].includes(type)) return null;
   try {
     const metadata = mediaMetadata(message.message, type, message.key.id);
     if (metadata.declaredSize > MAX_MIRROR_MEDIA_BYTES) {
@@ -1434,7 +1560,13 @@ function mediaMetadata(
 ) {
   const record = unwrapMessage(message) || {};
   const node = (
-    type === 'audio' ? record.audioMessage : record.documentMessage
+    type === 'audio'
+      ? record.audioMessage
+      : type === 'image'
+        ? record.imageMessage
+        : type === 'video'
+          ? record.videoMessage
+          : record.documentMessage
   ) as
     | {
         mimetype?: string | null;
@@ -1442,22 +1574,41 @@ function mediaMetadata(
         fileLength?: number | bigint | { toString(): string } | null;
       }
     | undefined;
-  const mimeType =
-    node?.mimetype ||
-    (type === 'audio' ? 'audio/ogg' : 'application/octet-stream');
-  const extension = type === 'audio' ? extensionFromMime(mimeType) : 'bin';
-  const fallbackName = `${type === 'audio' ? 'audio' : 'documento'}-${providerMessageId || Date.now()}.${extension}`;
+  const defaultMimeType =
+    type === 'audio'
+      ? 'audio/ogg'
+      : type === 'image'
+        ? 'image/jpeg'
+        : type === 'video'
+          ? 'video/mp4'
+          : 'application/octet-stream';
+  const mimeType = node?.mimetype || defaultMimeType;
+  const extension = extensionFromMime(mimeType, type);
+  const baseName =
+    type === 'audio'
+      ? 'audio'
+      : type === 'image'
+        ? 'imagem'
+        : type === 'video'
+          ? 'video'
+          : 'documento';
+  const fallbackName = `${baseName}-${providerMessageId || Date.now()}.${extension}`;
   const filename = sanitizeGroupFilename(node?.fileName) || fallbackName;
   const declaredSize = Number(node?.fileLength?.toString?.() || 0);
   return { mimeType, filename, declaredSize };
 }
 
-function extensionFromMime(mimeType: string) {
+function extensionFromMime(mimeType: string, type: string) {
+  if (mimeType.includes('jpeg')) return 'jpg';
+  if (mimeType.includes('png')) return 'png';
+  if (mimeType.includes('webp')) return 'webp';
+  if (mimeType.includes('gif')) return 'gif';
   if (mimeType.includes('mpeg')) return 'mp3';
-  if (mimeType.includes('mp4')) return 'm4a';
+  if (mimeType.includes('mp4')) return type === 'audio' ? 'm4a' : 'mp4';
   if (mimeType.includes('wav')) return 'wav';
   if (mimeType.includes('ogg')) return 'ogg';
-  return 'audio';
+  if (mimeType.includes('pdf')) return 'pdf';
+  return type === 'audio' ? 'audio' : type === 'document' ? 'bin' : type;
 }
 
 function unwrapMessage(message: WAMessage['message']) {
@@ -1641,6 +1792,7 @@ async function main() {
       await reconcileSessions();
       await processOutboundJobs();
       await processGroupOutboundJobs();
+      await processReadReceiptJobs();
     } catch (error) {
       logger.error({ error }, 'session reconciliation failed');
     }

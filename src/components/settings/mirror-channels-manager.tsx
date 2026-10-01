@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
 import {
   formatBrlFromCents,
   WHATSAPP_EXTRA_MONTHLY_CENTS,
@@ -51,6 +52,8 @@ type MirrorConnection = {
   display_name: string;
   is_primary: boolean;
   default_pipeline_id: string | null;
+  auto_create_deals: boolean;
+  send_read_receipts: boolean;
   configured: boolean;
   provider_status: ProviderStatus;
   qr_code: string | null;
@@ -95,6 +98,8 @@ export function MirrorChannelsManager() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [pipelineId, setPipelineId] = useState('none');
+  const [autoCreateDeals, setAutoCreateDeals] = useState(true);
+  const [sendReadReceipts, setSendReadReceipts] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrConnection, setQrConnection] = useState<MirrorConnection | null>(
     null
@@ -140,6 +145,8 @@ export function MirrorChannelsManager() {
     setEditingId(null);
     setName(`WhatsApp ${(data?.connections.length || 0) + 1}`);
     setPipelineId(data?.pipelines.length === 1 ? data.pipelines[0].id : 'none');
+    setAutoCreateDeals(true);
+    setSendReadReceipts(false);
     setFormOpen(true);
   }
 
@@ -147,6 +154,8 @@ export function MirrorChannelsManager() {
     setEditingId(connection.id);
     setName(connection.display_name);
     setPipelineId(connection.default_pipeline_id || 'none');
+    setAutoCreateDeals(connection.auto_create_deals);
+    setSendReadReceipts(connection.send_read_receipts);
     setFormOpen(true);
   }
 
@@ -272,6 +281,8 @@ export function MirrorChannelsManager() {
           connection_id: editingId || undefined,
           display_name: name.trim(),
           default_pipeline_id: pipelineId === 'none' ? null : pipelineId,
+          auto_create_deals: autoCreateDeals,
+          send_read_receipts: sendReadReceipts,
         }),
       });
       const payload = (await response.json()) as {
@@ -386,6 +397,20 @@ export function MirrorChannelsManager() {
                         Novos contatos →{' '}
                       </span>
                       <strong>{pipeline?.name || 'selecionar funil'}</strong>
+                      <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                        <span>
+                          Negócios:{' '}
+                          {connection.auto_create_deals
+                            ? 'criação automática'
+                            : 'criação manual'}
+                        </span>
+                        <span>
+                          Leitura:{' '}
+                          {connection.send_read_receipts
+                            ? 'confirma no WhatsApp'
+                            : 'triagem silenciosa'}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -496,9 +521,47 @@ export function MirrorChannelsManager() {
                 </SelectContent>
               </Select>
               <p className="text-muted-foreground text-xs">
-                A oportunidade entra em “Novo Lead” ou na primeira coluna do
-                funil.
+                Quando a criação automática estiver ligada, a oportunidade entra
+                em “Novo Lead” ou na primeira coluna do funil.
               </p>
+            </div>
+            <div className="space-y-3 rounded-lg border p-3">
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <Label htmlFor="mirror-auto-create-deals">
+                    Criar negócio automaticamente
+                  </Label>
+                  <p className="text-muted-foreground text-xs">
+                    Desative para manter o contato e a conversa, mas decidir
+                    manualmente quem será lançado no funil.
+                  </p>
+                </div>
+                <Switch
+                  id="mirror-auto-create-deals"
+                  checked={autoCreateDeals}
+                  onCheckedChange={setAutoCreateDeals}
+                  aria-label="Criar negócio automaticamente"
+                />
+              </div>
+              <div className="border-border border-t pt-3">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="mirror-send-read-receipts">
+                      Confirmar leitura no WhatsApp
+                    </Label>
+                    <p className="text-muted-foreground text-xs">
+                      Desativado mantém a triagem silenciosa: abrir no DOMINA
+                      não envia os tracinhos azuis ao contato.
+                    </p>
+                  </div>
+                  <Switch
+                    id="mirror-send-read-receipts"
+                    checked={sendReadReceipts}
+                    onCheckedChange={setSendReadReceipts}
+                    aria-label="Confirmar leitura no WhatsApp"
+                  />
+                </div>
+              </div>
             </div>
           </div>
           <DialogFooter>

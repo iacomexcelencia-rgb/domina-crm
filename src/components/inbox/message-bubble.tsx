@@ -109,12 +109,20 @@ function MediaImage({ url, alt }: { url: string; alt: string }) {
   }
 
   return (
-    <img
-      src={src ?? ''}
-      alt={alt}
-      className="max-h-64 max-w-60 rounded-lg object-cover"
-      onError={() => setError(true)}
-    />
+    <a
+      href={src ?? undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Abrir imagem em tamanho completo"
+      title="Abrir imagem em tamanho completo"
+    >
+      <img
+        src={src ?? ''}
+        alt={alt}
+        className="max-h-64 max-w-60 cursor-zoom-in rounded-lg object-cover"
+        onError={() => setError(true)}
+      />
+    </a>
   );
 }
 
@@ -131,9 +139,9 @@ function MessageContent({ message }: { message: Message }) {
       return (
         <div>
           {message.media_url ? (
-            <MediaImage url={message.media_url} alt="Shared image" />
+            <MediaImage url={message.media_url} alt="Imagem compartilhada" />
           ) : (
-            <MediaUnavailable label="Image" />
+            <MediaUnavailable label="Imagem" />
           )}
           {message.content_text && (
             <p className="mt-1 text-sm break-words whitespace-pre-wrap">

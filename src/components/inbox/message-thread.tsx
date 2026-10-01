@@ -420,24 +420,28 @@ export function MessageThread({
     setReplyTo(null);
   }, [conversationId]);
 
-  // Reset the server-side unread_count to 0 whenever an unread count
-  // surfaces on the active conversation — covers both (a) opening a
-  // conversation that had unread messages and (b) new messages arriving
-  // while the user is already viewing the thread (webhook server-bumps
-  // unread_count to N+1; the realtime UPDATE propagates it into the
-  // client, which re-runs this effect and flips it back to 0).
+  // Reset the server-side unread_count whenever an unread count surfaces on
+  // the active conversation. The server also queues a WhatsApp read receipt
+  // when (and only when) the channel administrator enabled that behaviour.
   //
   // Guarding on hasUnread prevents the eq-update loop: once unread_count
   // is 0 the condition is false, so no further UPDATE is issued.
   useEffect(() => {
     if (!conversationId || !hasUnread) return;
-    const supabase = createClient();
-    supabase
-      .from('conversations')
-      .update({ unread_count: 0 })
-      .eq('id', conversationId)
-      .then(({ error }) => {
-        if (error) console.error('Failed to reset unread_count:', error);
+    void fetch(
+      `/api/whatsapp/conversations/${encodeURIComponent(conversationId)}/read`,
+      { method: 'POST' }
+    )
+      .then((response) => {
+        if (!response.ok) {
+          console.error(
+            'Failed to mark conversation as read:',
+            response.status
+          );
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to mark conversation as read:', error);
       });
   }, [conversationId, hasUnread]);
 

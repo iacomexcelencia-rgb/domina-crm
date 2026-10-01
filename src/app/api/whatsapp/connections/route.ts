@@ -9,7 +9,15 @@ type ConnectionBody = {
   connection_id?: string;
   display_name?: string;
   default_pipeline_id?: string | null;
+  auto_create_deals?: boolean;
+  send_read_receipts?: boolean;
 };
+
+function optionalBoolean(value: unknown, field: string) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`invalid_${field}`);
+  return value;
+}
 
 function cleanName(value: unknown) {
   return typeof value === 'string' ? value.trim().slice(0, 80) : '';
@@ -18,7 +26,7 @@ function cleanName(value: unknown) {
 async function validatePipeline(
   supabase: Awaited<ReturnType<typeof requireRole>>['supabase'],
   accountId: string,
-  pipelineId: string | null,
+  pipelineId: string | null
 ) {
   if (!pipelineId) return null;
   const { data, error } = await supabase
@@ -35,26 +43,31 @@ async function validatePipeline(
 export async function GET() {
   try {
     const ctx = await requireRole('admin');
-    const [{ data: account, error: accountError }, { data: rows, error }, pipelinesResult] =
-      await Promise.all([
-        ctx.supabase
-          .from('accounts')
-          .select('max_whatsapp_connections')
-          .eq('id', ctx.accountId)
-          .single(),
-        ctx.supabase
-          .from('whatsapp_config')
-          .select('*')
-          .eq('account_id', ctx.accountId)
-          .order('is_primary', { ascending: false })
-          .order('created_at', { ascending: true }),
-        ctx.supabase
-          .from('pipelines')
-          .select('id, name, intake_stage_id, pipeline_stages(id, name, position)')
-          .eq('account_id', ctx.accountId)
-          .eq('is_active', true)
-          .order('created_at', { ascending: true }),
-      ]);
+    const [
+      { data: account, error: accountError },
+      { data: rows, error },
+      pipelinesResult,
+    ] = await Promise.all([
+      ctx.supabase
+        .from('accounts')
+        .select('max_whatsapp_connections')
+        .eq('id', ctx.accountId)
+        .single(),
+      ctx.supabase
+        .from('whatsapp_config')
+        .select('*')
+        .eq('account_id', ctx.accountId)
+        .order('is_primary', { ascending: false })
+        .order('created_at', { ascending: true }),
+      ctx.supabase
+        .from('pipelines')
+        .select(
+          'id, name, intake_stage_id, pipeline_stages(id, name, position)'
+        )
+        .eq('account_id', ctx.accountId)
+        .eq('is_active', true)
+        .order('created_at', { ascending: true }),
+    ]);
 
     if (accountError || error || pipelinesResult.error) {
       console.error('[whatsapp/connections] load failed:', {
@@ -64,7 +77,7 @@ export async function GET() {
       });
       return NextResponse.json(
         { error: 'Não foi possível carregar os canais de WhatsApp.' },
-        { status: 500 },
+        { status: 500 }
       );
     }
 
@@ -76,6 +89,8 @@ export async function GET() {
         display_name: row.display_name,
         is_primary: row.is_primary,
         default_pipeline_id: row.default_pipeline_id,
+        auto_create_deals: row.auto_create_deals !== false,
+        send_read_receipts: row.send_read_receipts === true,
         ...mirrorStatusFromRow(row),
       }));
 
@@ -98,25 +113,34 @@ export async function POST(request: Request) {
     const pipelineId = await validatePipeline(
       ctx.supabase,
       ctx.accountId,
-      body.default_pipeline_id || null,
+      body.default_pipeline_id || null
+    );
+    const autoCreateDeals = optionalBoolean(
+      body.auto_create_deals,
+      'auto_create_deals'
+    );
+    const sendReadReceipts = optionalBoolean(
+      body.send_read_receipts,
+      'send_read_receipts'
     );
 
-    const [{ count }, { data: account, error: accountError }] = await Promise.all([
-      ctx.supabase
-        .from('whatsapp_config')
-        .select('id', { count: 'exact', head: true })
-        .eq('account_id', ctx.accountId),
-      ctx.supabase
-        .from('accounts')
-        .select('max_whatsapp_connections')
-        .eq('id', ctx.accountId)
-        .single(),
-    ]);
+    const [{ count }, { data: account, error: accountError }] =
+      await Promise.all([
+        ctx.supabase
+          .from('whatsapp_config')
+          .select('id', { count: 'exact', head: true })
+          .eq('account_id', ctx.accountId),
+        ctx.supabase
+          .from('accounts')
+          .select('max_whatsapp_connections')
+          .eq('id', ctx.accountId)
+          .single(),
+      ]);
 
     if (accountError || !account) {
       return NextResponse.json(
         { error: 'Não foi possível validar o limite desta conta.' },
-        { status: 500 },
+        { status: 500 }
       );
     }
     if ((count || 0) >= Number(account.max_whatsapp_connections || 1)) {
@@ -126,7 +150,7 @@ export async function POST(request: Request) {
             'O limite de WhatsApps desta conta foi atingido. Contrate um canal adicional para continuar.',
           code: 'connection_limit_reached',
         },
-        { status: 409 },
+        { status: 409 }
       );
     }
 
@@ -139,6 +163,8 @@ export async function POST(request: Request) {
         display_name: displayName,
         is_primary: (count || 0) === 0,
         default_pipeline_id: pipelineId,
+        auto_create_deals: autoCreateDeals ?? true,
+        send_read_receipts: sendReadReceipts ?? false,
         provider: 'baileys',
         provider_mode: 'mirror',
         provider_status: 'disconnected',
@@ -163,7 +189,7 @@ export async function POST(request: Request) {
             ? 'O limite de WhatsApps desta conta foi atingido.'
             : 'Não foi possível criar o canal de WhatsApp.',
         },
-        { status: limitReached ? 409 : 500 },
+        { status: limitReached ? 409 : 500 }
       );
     }
 
@@ -174,14 +200,19 @@ export async function POST(request: Request) {
           display_name: data.display_name,
           is_primary: data.is_primary,
           default_pipeline_id: data.default_pipeline_id,
+          auto_create_deals: data.auto_create_deals !== false,
+          send_read_receipts: data.send_read_receipts === true,
           ...mirrorStatusFromRow(data as Record<string, unknown>),
         },
       },
-      { status: 201 },
+      { status: 201 }
     );
   } catch (error) {
-    if (error instanceof Error && error.message === 'invalid_pipeline') {
-      return NextResponse.json({ error: 'Funil inválido.' }, { status: 400 });
+    if (error instanceof Error && error.message.startsWith('invalid_')) {
+      return NextResponse.json(
+        { error: 'Configuração do canal inválida.' },
+        { status: 400 }
+      );
     }
     return toErrorResponse(error);
   }
@@ -194,17 +225,19 @@ export async function PATCH(request: Request) {
     if (!body.connection_id) {
       return NextResponse.json(
         { error: 'connection_id é obrigatório.' },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
-    const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    const updates: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
     if (body.display_name !== undefined) {
       const name = cleanName(body.display_name);
       if (!name) {
         return NextResponse.json(
           { error: 'Informe um nome para o WhatsApp.' },
-          { status: 400 },
+          { status: 400 }
         );
       }
       updates.display_name = name;
@@ -213,9 +246,23 @@ export async function PATCH(request: Request) {
       updates.default_pipeline_id = await validatePipeline(
         ctx.supabase,
         ctx.accountId,
-        body.default_pipeline_id || null,
+        body.default_pipeline_id || null
       );
       updates.default_stage_id = null;
+    }
+    const autoCreateDeals = optionalBoolean(
+      body.auto_create_deals,
+      'auto_create_deals'
+    );
+    if (autoCreateDeals !== undefined) {
+      updates.auto_create_deals = autoCreateDeals;
+    }
+    const sendReadReceipts = optionalBoolean(
+      body.send_read_receipts,
+      'send_read_receipts'
+    );
+    if (sendReadReceipts !== undefined) {
+      updates.send_read_receipts = sendReadReceipts;
     }
 
     const { data, error } = await ctx.supabase
@@ -230,7 +277,7 @@ export async function PATCH(request: Request) {
       console.error('[whatsapp/connections] update failed:', error);
       return NextResponse.json(
         { error: 'Não foi possível atualizar o canal.' },
-        { status: error ? 500 : 404 },
+        { status: error ? 500 : 404 }
       );
     }
 
@@ -240,12 +287,17 @@ export async function PATCH(request: Request) {
         display_name: data.display_name,
         is_primary: data.is_primary,
         default_pipeline_id: data.default_pipeline_id,
+        auto_create_deals: data.auto_create_deals !== false,
+        send_read_receipts: data.send_read_receipts === true,
         ...mirrorStatusFromRow(data as Record<string, unknown>),
       },
     });
   } catch (error) {
-    if (error instanceof Error && error.message === 'invalid_pipeline') {
-      return NextResponse.json({ error: 'Funil inválido.' }, { status: 400 });
+    if (error instanceof Error && error.message.startsWith('invalid_')) {
+      return NextResponse.json(
+        { error: 'Configuração do canal inválida.' },
+        { status: 400 }
+      );
     }
     return toErrorResponse(error);
   }
