@@ -13,6 +13,28 @@ describe('automatic WhatsApp contact naming', () => {
     ).toBe(true)
   })
 
+  it('replaces a legacy privacy-masked phone with the WhatsApp profile name', () => {
+    expect(
+      shouldUpdateAutomaticContactName({
+        currentName: '+55∙∙∙∙∙∙∙∙38',
+        suggestedName: 'Samuel T. Hipólito',
+        phone: '5579991189938',
+        contactNameSource: 'peer_profile',
+      }),
+    ).toBe(true)
+  })
+
+  it('does not treat a different masked number as this contact', () => {
+    expect(
+      shouldUpdateAutomaticContactName({
+        currentName: '+55∙∙∙∙∙∙∙∙39',
+        suggestedName: 'Outro Nome',
+        phone: '5579991189938',
+        contactNameSource: 'peer_profile',
+      }),
+    ).toBe(false)
+  })
+
   it('preserves an existing or manually edited contact name', () => {
     expect(
       shouldUpdateAutomaticContactName({

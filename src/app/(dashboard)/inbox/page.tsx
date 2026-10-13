@@ -29,7 +29,7 @@ const CONTACT_PANEL_STORAGE_KEY = 'domina-crm:inbox:contact-panel-open';
 export default function InboxPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { account } = useAuth();
+  const { account, accountId } = useAuth();
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
    * dashboard's recent-conversations list so the right thread opens
@@ -397,6 +397,47 @@ export default function InboxPage() {
     };
   }, []);
 
+  // Realtime is best-effort: a websocket can appear subscribed while a
+  // particular database event never reaches this tab. Poll only the newest
+  // conversation timestamp (one small row) while the inbox is visible; a
+  // change triggers the existing list/thread resync. This avoids repeatedly
+  // downloading the entire inbox when nothing happened.
+  useEffect(() => {
+    if (!accountId || inboxView !== 'conversations') return;
+    const supabase = createClient();
+    let lastSeen: string | null = null;
+    let polling = false;
+    let cancelled = false;
+
+    const checkForChanges = async () => {
+      if (document.visibilityState !== 'visible' || polling) return;
+      polling = true;
+      try {
+        const { data, error } = await supabase
+          .from('conversations')
+          .select('updated_at')
+          .eq('account_id', accountId)
+          .order('updated_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (cancelled || error || !data?.updated_at) return;
+        if (lastSeen !== null && data.updated_at > lastSeen) {
+          setResyncToken((n) => n + 1);
+        }
+        lastSeen = data.updated_at;
+      } finally {
+        polling = false;
+      }
+    };
+
+    void checkForChanges();
+    const timer = window.setInterval(() => void checkForChanges(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [accountId, inboxView]);
+
   /**
    * Manual refresh trigger for the thread-header refresh button.
    * Bumps the same resyncToken the reconnect / visibility paths use,
@@ -410,6 +451,15 @@ export default function InboxPage() {
   const handleConversationsLoaded = useCallback(
     (loaded: Conversation[]) => {
       setConversations(loaded);
+      const activeMatch = loaded.find((c) => c.id === activeConversation?.id);
+      if (activeMatch?.contact) {
+        // Contact joins are absent from Realtime payloads. Keep the header
+        // and sidebar current when a background resync learns a new name.
+        setActiveContact(activeMatch.contact);
+        setActiveConversation((prev) =>
+          prev ? { ...prev, contact: activeMatch.contact } : prev
+        );
+      }
       // Resolve a pending deep-link here rather than in an effect — this
       // is an event handler, so the setState calls below are allowed by
       // react-hooks/set-state-in-effect. Runs once per ?c=<id> URL value
@@ -507,7 +557,17 @@ export default function InboxPage() {
   }, [router]);
 
   const handleMessagesLoaded = useCallback((loaded: Message[]) => {
-    setMessages(loaded);
+    setMessages((prev) => {
+      // A Realtime INSERT may arrive after the fetch starts but before it
+      // finishes. Keep that newer bubble instead of replacing it with a
+      // stale query result during a polling-triggered resync.
+      const byId = new Map(prev.map((message) => [message.id, message]));
+      for (const message of loaded) byId.set(message.id, message);
+      return [...byId.values()].sort(
+        (a, b) =>
+          a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+      );
+    });
   }, []);
 
   const handleNewMessage = useCallback((msg: Message) => {

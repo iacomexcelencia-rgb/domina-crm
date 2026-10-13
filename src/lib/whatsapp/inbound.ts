@@ -525,8 +525,19 @@ export function shouldUpdateAutomaticContactName(args: {
 
   const normalizedPhone = normalizePhone(args.phone);
   const currentAsPhone = normalizePhone(currentName);
+  // Legacy imports can store a privacy-masked phone as the contact name
+  // (for example "+55∙∙∙∙∙∙∙∙38"). That is not a manually chosen name.
+  const maskedPhone = currentName.replace(/[\s()+.-]/g, '');
+  const maskParts = maskedPhone.match(/^(\d{1,4})[∙·•⋅…*xX]{2,}(\d{2,4})$/);
+  const isMaskedPhonePlaceholder = Boolean(
+    normalizedPhone &&
+      maskParts &&
+      normalizedPhone.startsWith(maskParts[1]) &&
+      normalizedPhone.endsWith(maskParts[2])
+  );
   const isPhonePlaceholder =
     !currentName ||
+    isMaskedPhonePlaceholder ||
     Boolean(
       normalizedPhone && currentAsPhone && normalizedPhone === currentAsPhone
     );
