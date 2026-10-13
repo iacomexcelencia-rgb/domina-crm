@@ -1,6 +1,10 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestPolicyFailure } from '@/lib/security/request-policy';
+import {
+  isLegacyPlatformAdminFeature,
+  isMissingCapabilitiesRpcError,
+} from '@/lib/product-access/capabilities';
 
 function hasBillingAccess(account: {
   billing_status: string | null;
@@ -198,7 +202,21 @@ export async function middleware(request: NextRequest) {
         })
       : { data: false, error: null };
 
-    if (featureError || hasFeature !== true) {
+    let legacyAdminAllowed = false;
+    if (
+      isMissingCapabilitiesRpcError(featureError) &&
+      isLegacyPlatformAdminFeature(featureForApiPath)
+    ) {
+      const { data: platformAdmin, error: adminError } = await supabase
+        .from('platform_admins')
+        .select('user_id')
+        .eq('user_id', user.id)
+        .eq('is_active', true)
+        .maybeSingle();
+      legacyAdminAllowed = !adminError && !!platformAdmin;
+    }
+
+    if (!legacyAdminAllowed && (featureError || hasFeature !== true)) {
       return withRefreshedCookies(
         NextResponse.json(
           {

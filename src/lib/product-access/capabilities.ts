@@ -17,6 +17,39 @@ export const ADVANCED_FEATURE_KEYS = [
 
 export type AdvancedFeatureKey = (typeof ADVANCED_FEATURE_KEYS)[number];
 
+const LEGACY_PLATFORM_ADMIN_FEATURES = [
+  'broadcasts',
+  'automations',
+  'flows',
+  'agents',
+] as const satisfies readonly AdvancedFeatureKey[];
+
+export function isLegacyPlatformAdminFeature(
+  feature: AdvancedFeatureKey
+): boolean {
+  return LEGACY_PLATFORM_ADMIN_FEATURES.some((item) => item === feature);
+}
+
+export function isMissingCapabilitiesSchemaError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  return (
+    (error?.code === 'PGRST205' || error?.code === '42P01') &&
+    /account_product_entitlements|account_feature_rollouts/.test(
+      error.message ?? ''
+    )
+  );
+}
+
+export function isMissingCapabilitiesRpcError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  return (
+    error?.code === 'PGRST202' &&
+    /public\.account_has_feature\(/.test(error.message ?? '')
+  );
+}
+
 export interface ProductEntitlementRow {
   product_code: string;
   is_active: boolean;
@@ -74,6 +107,21 @@ export function createBaseCapabilities(accountId: string): AccountCapabilities {
     consumption: {},
     permissions: {},
   };
+}
+
+// Temporary compatibility for the four modules that platform admins could use
+// before the account-capabilities migration. Never use this for regular accounts
+// or for newer Advanced features that require their own database schema.
+export function createLegacyPlatformAdminCapabilities(
+  accountId: string
+): AccountCapabilities {
+  const capabilities = createBaseCapabilities(accountId);
+  capabilities.product = 'advanced';
+  capabilities.products.advanced = true;
+  for (const feature of LEGACY_PLATFORM_ADMIN_FEATURES) {
+    capabilities.features[feature] = true;
+  }
+  return capabilities;
 }
 
 export function resolveAccountCapabilities(input: {

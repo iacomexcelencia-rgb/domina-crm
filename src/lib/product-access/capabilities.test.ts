@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createBaseCapabilities,
+  createLegacyPlatformAdminCapabilities,
+  isLegacyPlatformAdminFeature,
+  isMissingCapabilitiesRpcError,
+  isMissingCapabilitiesSchemaError,
   resolveAccountCapabilities,
 } from './capabilities';
 
@@ -13,6 +17,58 @@ describe('account capabilities', () => {
     expect(Object.values(capabilities.features).every((value) => !value)).toBe(
       true
     );
+  });
+
+  it('restores only pre-migration modules for a verified platform admin', () => {
+    const capabilities = createLegacyPlatformAdminCapabilities('account-1');
+
+    expect(capabilities.product).toBe('advanced');
+    expect(
+      Object.entries(capabilities.features)
+        .filter(([, enabled]) => enabled)
+        .map(([feature]) => feature)
+        .sort()
+    ).toEqual(['agents', 'automations', 'broadcasts', 'flows']);
+    expect(isLegacyPlatformAdminFeature('agents')).toBe(true);
+    expect(isLegacyPlatformAdminFeature('crm_ai')).toBe(false);
+  });
+
+  it('recognizes only missing capability tables, not unrelated failures', () => {
+    expect(
+      isMissingCapabilitiesSchemaError({
+        code: 'PGRST205',
+        message:
+          "Could not find the table 'public.account_product_entitlements' in the schema cache",
+      })
+    ).toBe(true);
+    expect(
+      isMissingCapabilitiesSchemaError({
+        code: 'PGRST205',
+        message: "Could not find the table 'public.accounts' in the schema cache",
+      })
+    ).toBe(false);
+    expect(
+      isMissingCapabilitiesSchemaError({
+        code: 'PGRST301',
+        message: 'Connection failed',
+      })
+    ).toBe(false);
+  });
+
+  it('recognizes only the missing capability RPC', () => {
+    expect(
+      isMissingCapabilitiesRpcError({
+        code: 'PGRST202',
+        message:
+          'Could not find the function public.account_has_feature(target_account_id, target_feature_key) in the schema cache',
+      })
+    ).toBe(true);
+    expect(
+      isMissingCapabilitiesRpcError({
+        code: 'PGRST202',
+        message: 'Could not find the function public.other_feature() in the schema cache',
+      })
+    ).toBe(false);
   });
 
   it('requires both the advanced product and the individual rollout', () => {

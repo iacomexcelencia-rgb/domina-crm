@@ -32,7 +32,9 @@ import {
 } from '@/lib/auth/roles';
 import {
   createBaseCapabilities,
+  createLegacyPlatformAdminCapabilities,
   hasAccountFeature,
+  isMissingCapabilitiesSchemaError,
   resolveAccountCapabilities,
   type AccountCapabilities,
   type AdvancedFeatureKey,
@@ -233,6 +235,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // account name lookup itself can't.
         let accountRow: AccountSummary | null = null;
         let accountCapabilities: AccountCapabilities | null = null;
+        let capabilitiesSchemaUnavailable = false;
         let platformAdmin = false;
         if (data.account_id) {
           const [accountResult, productsResult, featuresResult] =
@@ -308,6 +311,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           accountCapabilities = createBaseCapabilities(data.account_id);
           if (productsResult.error || featuresResult.error) {
+            capabilitiesSchemaUnavailable =
+              isMissingCapabilitiesSchemaError(productsResult.error) ||
+              isMissingCapabilitiesSchemaError(featuresResult.error);
             console.error('[AuthProvider] fetchCapabilities error:', {
               products: productsResult.error,
               features: featuresResult.error,
@@ -336,6 +342,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
         }
         platformAdmin = !!platformRow;
+        if (platformAdmin && data.account_id && capabilitiesSchemaUnavailable) {
+          accountCapabilities = createLegacyPlatformAdminCapabilities(
+            data.account_id
+          );
+        }
 
         // Narrow the DB enum into our AccountRole union. The DB
         // constraint should make this unconditional, but a future

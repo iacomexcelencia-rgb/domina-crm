@@ -4,10 +4,13 @@ import {
   ForbiddenError,
   getCurrentAccount,
   requireRole,
+  type AccountContext,
 } from '@/lib/auth/account';
 import type { AccountRole } from '@/lib/auth/roles';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import {
+  createLegacyPlatformAdminCapabilities,
+  isMissingCapabilitiesSchemaError,
   resolveAccountCapabilities,
   type AccountCapabilities,
   type AdvancedFeatureKey,
@@ -20,6 +23,12 @@ export class FeatureUnavailableError extends ForbiddenError {
   constructor(readonly feature: AdvancedFeatureKey) {
     super('Este recurso não está ativo para esta empresa.');
     this.name = 'FeatureUnavailableError';
+  }
+}
+
+class CapabilitiesSchemaUnavailableError extends Error {
+  constructor() {
+    super('Account capabilities schema is unavailable.');
   }
 }
 
@@ -39,11 +48,17 @@ export async function loadAccountCapabilities(
   ]);
 
   if (productsResult.error) {
+    if (isMissingCapabilitiesSchemaError(productsResult.error)) {
+      throw new CapabilitiesSchemaUnavailableError();
+    }
     throw new Error(
       `Could not load account product entitlements: ${productsResult.error.message}`
     );
   }
   if (featuresResult.error) {
+    if (isMissingCapabilitiesSchemaError(featuresResult.error)) {
+      throw new CapabilitiesSchemaUnavailableError();
+    }
     throw new Error(
       `Could not load account feature rollouts: ${featuresResult.error.message}`
     );
@@ -56,6 +71,30 @@ export async function loadAccountCapabilities(
   });
 }
 
+export async function loadCallerAccountCapabilities(
+  context: AccountContext
+): Promise<AccountCapabilities> {
+  try {
+    return await loadAccountCapabilities(context.accountId, context.supabase);
+  } catch (error) {
+    if (!(error instanceof CapabilitiesSchemaUnavailableError)) {
+      throw error;
+    }
+
+    // Only a verified platform admin may retain access to pre-migration
+    // modules. Normal accounts and newer Advanced features remain disabled.
+    const { data, error: adminError } = await context.supabase
+      .from('platform_admins')
+      .select('user_id')
+      .eq('user_id', context.userId)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (adminError) throw adminError;
+    if (!data) return resolveAccountCapabilities({ accountId: context.accountId });
+    return createLegacyPlatformAdminCapabilities(context.accountId);
+  }
+}
+
 export async function requireAccountFeature(
   feature: AdvancedFeatureKey,
   minRole: AccountRole = 'viewer'
@@ -64,10 +103,7 @@ export async function requireAccountFeature(
     minRole === 'viewer'
       ? await getCurrentAccount()
       : await requireRole(minRole);
-  const capabilities = await loadAccountCapabilities(
-    context.accountId,
-    context.supabase
-  );
+  const capabilities = await loadCallerAccountCapabilities(context);
 
   if (!capabilities.features[feature]) {
     throw new FeatureUnavailableError(feature);

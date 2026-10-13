@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server';
 
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
-import { loadAccountCapabilities } from '@/lib/product-access/server';
+import { loadCallerAccountCapabilities } from '@/lib/product-access/server';
 
 export async function GET() {
   try {
     const context = await getCurrentAccount();
-    const capabilities = await loadAccountCapabilities(
-      context.accountId,
-      context.supabase
-    );
+    const capabilities = await loadCallerAccountCapabilities(context);
 
     return NextResponse.json(
       { capabilities },
