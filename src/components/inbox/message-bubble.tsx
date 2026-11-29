@@ -19,6 +19,8 @@ import { format } from 'date-fns';
 import { ReplyQuote } from './reply-quote';
 import { MessageReactions } from './message-reactions';
 import { AiAudioTranscription } from './ai-audio-transcription';
+import { chatMediaViewUrl } from '@/lib/storage/chat-media';
+import { mirrorMessagePresentation } from '@/lib/inbox/mirror-message-presentation';
 
 interface MessageBubbleProps {
   message: Message;
@@ -127,11 +129,37 @@ function MediaImage({ url, alt }: { url: string; alt: string }) {
 }
 
 function MessageContent({ message }: { message: Message }) {
+  const mediaUrl = chatMediaViewUrl(message.media_url);
+  const presentation = mirrorMessagePresentation(message);
+  if (presentation.kind === 'buttons') {
+    return (
+      <div className="min-w-0 space-y-2" aria-label="Mensagem com botões">
+        <span className="block text-xs font-medium opacity-80">
+          {presentation.hasImage ? 'Cartão com imagem e botões' : 'Mensagem com botões'}
+        </span>
+        {presentation.title && <p className="text-sm font-semibold break-words">{presentation.title}</p>}
+        {presentation.body && <p className="text-sm break-words whitespace-pre-wrap">{presentation.body}</p>}
+        {presentation.footer && <p className="text-xs break-words opacity-80">{presentation.footer}</p>}
+        {presentation.buttons.length > 0 && (
+          <ul aria-label="Botões presentes na mensagem" className="space-y-1 border-t border-current/20 pt-2">
+            {presentation.buttons.map((label, index) => (
+              <li key={index} className="rounded-md border border-current/25 px-3 py-1.5 text-center text-sm">{label}</li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[10px] opacity-70">Visualização do cartão recebido; os botões não enviam respostas por aqui.</p>
+      </div>
+    );
+  }
+  if (presentation.kind === 'button_reply') {
+    return <div><span className="block text-[10px] opacity-70">Resposta a um botão</span>
+      <p className="text-sm break-words whitespace-pre-wrap">{presentation.text}</p></div>;
+  }
   switch (message.content_type) {
     case 'text':
       return (
         <p className="text-sm break-words whitespace-pre-wrap">
-          {message.content_text}
+          {message.content_text || 'Conteúdo desta mensagem indisponível.'}
         </p>
       );
 
@@ -139,7 +167,7 @@ function MessageContent({ message }: { message: Message }) {
       return (
         <div>
           {message.media_url ? (
-            <MediaImage url={message.media_url} alt="Imagem compartilhada" />
+            <MediaImage url={mediaUrl} alt="Imagem compartilhada" />
           ) : (
             <MediaUnavailable label="Imagem" />
           )}
@@ -156,7 +184,7 @@ function MessageContent({ message }: { message: Message }) {
         <div>
           {message.media_url ? (
             <video
-              src={message.media_url}
+              src={mediaUrl}
               controls
               className="max-h-64 max-w-60 rounded-lg"
             />
@@ -175,7 +203,7 @@ function MessageContent({ message }: { message: Message }) {
       return (
         <div>
           {message.media_url ? (
-            <audio src={message.media_url} controls className="max-w-60" />
+            <audio src={mediaUrl} controls className="max-w-60" />
           ) : (
             <MediaUnavailable label="Audio" />
           )}
@@ -183,21 +211,53 @@ function MessageContent({ message }: { message: Message }) {
         </div>
       );
 
-    case 'document':
+    case 'document': {
+      // A document's caption is message text, not its filename. Keeping the
+      // whole caption in a nowrap link both hid paragraphs and widened the thread.
+      let filename = message.media_filename?.trim();
+      if (!filename && message.media_url) {
+        try {
+          const url = new URL(message.media_url, 'https://local.invalid');
+          const path = url.pathname === '/api/storage/chat-media'
+            ? url.searchParams.get('path') || '' : url.pathname;
+          const candidate = decodeURIComponent(path.split('/').at(-1) || '');
+          if (/\.[a-z0-9]{1,10}$/i.test(candidate)) filename = candidate;
+        } catch { /* An unavailable name must not hide an otherwise valid caption. */ }
+      }
+      const label = filename || 'Arquivo anexado';
+      const caption = message.content_text?.trim();
       if (!message.media_url) {
-        return <MediaUnavailable label={message.content_text || 'Document'} />;
+        return (
+          <div className="min-w-0 max-w-full">
+            <MediaUnavailable label={label} />
+            {caption && caption !== label && (
+              <p className="mt-1 text-sm break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {message.content_text}
+              </p>
+            )}
+          </div>
+        );
       }
       return (
-        <a
-          href={message.media_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="bg-muted/50 hover:bg-muted flex items-center gap-2 rounded-lg px-3 py-2 text-sm"
-        >
-          <FileText className="text-muted-foreground h-5 w-5 shrink-0" />
-          <span className="truncate">{message.content_text || 'Document'}</span>
-        </a>
+        <div className="min-w-0 max-w-full">
+          <a
+            href={mediaUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Abrir arquivo: ${label}`}
+            className="bg-muted/50 hover:bg-muted flex min-w-0 max-w-full items-center gap-2 rounded-lg px-3 py-2 text-sm"
+          >
+            <FileText className="text-muted-foreground h-5 w-5 shrink-0" />
+            <span className="min-w-0 truncate">{label}</span>
+          </a>
+          {caption && caption !== label && (
+            <p className="mt-1 text-sm break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {message.content_text}
+            </p>
+          )}
+        </div>
       );
+    }
 
     case 'template':
       return (
@@ -261,14 +321,25 @@ export function MessageBubble({
     message.sender_type === 'agent' || message.sender_type === 'bot';
   const time = format(new Date(message.created_at), 'HH:mm');
   const sentFromPhone = message.provider_direction === 'phone_outbound';
+  const presentation = mirrorMessagePresentation(message);
+  if (presentation.kind === 'technical') {
+    return (
+      <div role="note" aria-label="Evento técnico do WhatsApp"
+        className="mx-auto max-w-md rounded-lg border border-border bg-muted/60 px-3 py-2 text-center text-xs text-muted-foreground">
+        <p className="font-medium">{presentation.title}</p>
+        <p className="mt-1">{presentation.description}</p>
+        <time className="mt-1 block text-[10px]" dateTime={message.created_at}>{time}</time>
+      </div>
+    );
+  }
 
   // Row alignment + width cap are owned by <MessageActions> so its hover
   // group matches the bubble's content area, not the full row.
   return (
-    <div className={cn('flex flex-col', isAgent ? 'items-end' : 'items-start')}>
+    <div className={cn('flex min-w-0 max-w-full flex-col', isAgent ? 'items-end' : 'items-start')}>
       <div
         className={cn(
-          'relative rounded-2xl px-3 py-2',
+          'relative min-w-0 max-w-full rounded-2xl px-3 py-2',
           isAgent
             ? 'bg-primary text-primary-foreground rounded-br-md'
             : 'bg-muted text-foreground rounded-bl-md'
@@ -298,7 +369,7 @@ export function MessageBubble({
               )}
             >
               <Smartphone className="h-2.5 w-2.5" />
-              Enviada pelo WhatsApp
+              <span title="Saída recebida pelo WhatsApp sem identificação de envio pela fila do DOMINA neste registro. Pode vir do aparelho, WhatsApp Web ou outra integração; este dado não identifica o autor.">Origem: WhatsApp</span>
             </span>
           )}
           <span

@@ -5,7 +5,9 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { hasManagedScheduling } from '@/lib/product-access/capabilities';
 import { useAuth } from '@/hooks/use-auth';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
 import { useTotalUnread } from '@/hooks/use-total-unread';
 import { useUnreadNotifications } from '@/hooks/use-unread-notifications';
 import {
@@ -150,7 +152,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const {
     profile,
     profileLoading,
+    capabilities,
     account,
+    accountId,
     accountRole,
     isPlatformAdmin,
     hasAdvancedFeature,
@@ -159,8 +163,10 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const totalUnread = useTotalUnread();
   const unreadNotifications = useUnreadNotifications();
   const [collapsed, setCollapsed] = useState(false);
+  const designPilot = OFFICIAL_DESIGN;
   const visibleAdvancedNavItems = advancedNavItems.filter(
-    (item) => item.feature && hasAdvancedFeature(item.feature)
+    (item) => item.feature && (hasAdvancedFeature(item.feature) ||
+      (item.href === '/broadcasts' && hasManagedScheduling(accountId, capabilities)))
   );
 
   useEffect(() => {
@@ -227,7 +233,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         aria-label="Close menu"
         onClick={onClose}
         className={cn(
-          'bg-background/70 fixed inset-0 z-30 backdrop-blur-sm transition-opacity lg:hidden',
+          'bg-background/70 fixed inset-0 z-30 backdrop-blur-sm transition-opacity',
+          designPilot ? 'xl:hidden' : 'lg:hidden',
           open
             ? 'pointer-events-auto opacity-100'
             : 'pointer-events-none opacity-0'
@@ -236,15 +243,22 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
 
       <aside
         data-collapsed={collapsed}
+        data-open={open}
         className={cn(
           // Mobile: fixed drawer that slides in from the left.
           'border-border bg-card fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col border-r',
           'transition-transform duration-200 ease-out will-change-transform',
           open ? 'translate-x-0' : '-translate-x-full',
           // Desktop: static, always visible — reset all the mobile framing.
-          'domina-sidebar group/sidebar lg:static lg:z-0 lg:w-60 lg:translate-x-0 lg:transition-none',
-          'nova:hidden nova:border-white/8 nova:bg-[oklch(0.145_0.06_263)] nova:text-white nova:shadow-[18px_0_60px_-35px_oklch(0.07_0.06_260/0.9)] nova:lg:flex nova:lg:w-68 nova:lg:transition-[width] nova:lg:duration-300',
-          collapsed && 'nova:lg:w-21'
+          'domina-sidebar group/sidebar',
+          designPilot
+            ? 'xl:static xl:z-0 xl:w-60 xl:translate-x-0 xl:transition-none'
+            : 'lg:static lg:z-0 lg:w-60 lg:translate-x-0 lg:transition-none',
+          'nova:hidden nova:border-white/8 nova:bg-[oklch(0.145_0.06_263)] nova:text-white nova:shadow-[18px_0_60px_-35px_oklch(0.07_0.06_260/0.9)]',
+          designPilot
+            ? 'nova:xl:flex nova:xl:w-60 nova:xl:transition-[width] nova:xl:duration-200'
+            : 'nova:lg:flex nova:lg:w-68 nova:lg:transition-[width] nova:lg:duration-300',
+          collapsed && (designPilot ? 'nova:xl:w-21' : 'nova:lg:w-21')
         )}
         aria-label="Primary"
       >
@@ -275,7 +289,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               collapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'
             }
             title={collapsed ? 'Expandir menu' : 'Recolher menu'}
-            className="nova:lg:flex absolute top-24 -right-3 z-10 hidden size-7 items-center justify-center rounded-full border border-white/10 bg-[oklch(0.19_0.06_263)] text-white/65 shadow-lg transition-colors hover:text-white"
+            className={cn('absolute top-24 -right-3 z-10 hidden size-7 items-center justify-center rounded-full border border-white/10 bg-[oklch(0.19_0.06_263)] text-white/65 shadow-lg transition-colors hover:text-white', designPilot ? 'nova:xl:flex' : 'nova:lg:flex')}
           >
             {collapsed ? (
               <PanelLeftOpen className="size-3.5" />
@@ -287,7 +301,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-9 w-9 items-center justify-center rounded-md lg:hidden"
+            className={cn('text-muted-foreground hover:bg-muted hover:text-foreground flex h-9 w-9 items-center justify-center rounded-md', designPilot ? 'xl:hidden' : 'lg:hidden')}
           >
             <X className="h-5 w-5" />
           </button>
@@ -315,6 +329,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    aria-current={isActive ? 'page' : undefined}
                     className={cn(
                       // Taller on mobile so fingers can hit the row reliably (≥44px).
                       'nova:min-h-11 nova:rounded-xl nova:text-white/62 nova:hover:bg-white/8 nova:hover:text-white flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2',
@@ -363,6 +378,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                     <li key={item.href}>
                       <Link
                         href={item.href}
+                        aria-current={isActive ? 'page' : undefined}
                         className={cn(
                           'nova:min-h-11 nova:rounded-xl nova:text-white/62 nova:hover:bg-white/8 nova:hover:text-white flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2',
                           isActive
@@ -371,7 +387,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                         )}
                       >
                         <item.icon className="h-4 w-4 shrink-0" />
-                        <span className="sidebar-label">{item.label}</span>
+                        <span className="sidebar-label">{item.href === '/broadcasts' && hasManagedScheduling(accountId, capabilities) ? 'Mensagens agendadas' : item.label}</span>
                       </Link>
                     </li>
                   );
@@ -387,6 +403,7 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               <li>
                 <Link
                   href="/admin"
+                  aria-current={pathname.startsWith('/admin') ? 'page' : undefined}
                   className={cn(
                     'nova:min-h-11 nova:rounded-xl nova:text-white/62 nova:hover:bg-white/8 nova:hover:text-white flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2',
                     pathname.startsWith('/admin')
@@ -400,11 +417,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               </li>
             ) : null}
             {bottomNavItems.map((item) => {
+              if (item.href === '/billing' && !account?.self_service_billing) return null;
               const isActive = pathname.startsWith(item.href);
               return (
                 <li key={item.href}>
                   <Link
                     href={item.href}
+                    aria-current={isActive ? 'page' : undefined}
                     className={cn(
                       'nova:min-h-11 nova:rounded-xl nova:text-white/62 nova:hover:bg-white/8 nova:hover:text-white flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2',
                       isActive

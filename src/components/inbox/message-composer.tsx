@@ -479,7 +479,7 @@ export function MessageComposer({
   // ---- Render --------------------------------------------------------
 
   return (
-    <div className="border-border bg-card nova:border-border/60 nova:bg-card/78 nova:p-4 nova:shadow-[0_-18px_45px_-35px_oklch(0.15_0.05_260/0.45)] nova:backdrop-blur-xl border-t p-3">
+    <div className="inbox-composer border-border bg-card nova:border-border/60 nova:bg-card/78 nova:p-4 nova:shadow-[0_-18px_45px_-35px_oklch(0.15_0.05_260/0.45)] nova:backdrop-blur-xl border-t p-3">
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote

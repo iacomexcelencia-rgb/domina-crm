@@ -4,6 +4,7 @@ import type { Deal, PipelineStage } from '@/types';
 import { Calendar, Check, Phone, StickyNote, X } from 'lucide-react';
 import { formatCurrency } from '@/lib/currency';
 import { useAuth } from '@/hooks/use-auth';
+import glass from './pipeline-glass.module.css';
 
 interface DealCardProps {
   deal: Deal;
@@ -41,31 +42,20 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         e.stopPropagation();
         onEdit(deal);
       }}
-      className={`group border-border/50 bg-muted/70 nova:border-border/70 nova:bg-background/65 nova:shadow-md nova:backdrop-blur-sm relative w-full cursor-pointer rounded-xl border py-3 pr-3 pl-4 text-left shadow-sm transition-all ${
-        isOverlay
-          ? 'nova:scale-[1.02] nova:border-primary/30 nova:shadow-2xl shadow-xl'
-          : 'hover:border-border hover:bg-muted nova:hover:-translate-y-1 nova:hover:border-primary/25 nova:hover:bg-card nova:hover:shadow-xl hover:-translate-y-0.5 hover:shadow-lg'
-      }`}
+      className={`${glass.deal} ${isOverlay ? glass.dragging : ''} relative w-full cursor-pointer rounded-xl border p-3 text-left transition-shadow`}
     >
-      {/* 4px left accent bar using stage color */}
-      <span
-        aria-hidden
-        className="absolute top-0 left-0 h-full w-1 rounded-l-xl"
-        style={{ backgroundColor: stage?.color ?? '#94a3b8' }}
-      />
-
       <div className="flex items-start justify-between gap-2">
         <h4 className="text-foreground flex-1 text-sm leading-snug font-semibold break-words">
           {deal.title}
         </h4>
         {deal.status === 'won' && (
-          <span className="bg-primary/15 text-primary inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-200">
             <Check className="h-3 w-3" />
             Ganho
           </span>
         )}
         {deal.status === 'lost' && (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-400">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-800 dark:text-red-200">
             <X className="h-3 w-3" />
             Perdido
           </span>
@@ -100,6 +90,14 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
         </div>
       )}
 
+      {deal.event_sales_summary && (
+        <div className="bg-primary/5 mt-2 rounded-md px-2 py-1.5 text-[10px] leading-relaxed"
+          title={deal.event_sales_summary}>
+          <span className="text-primary font-semibold">SS27 · </span>
+          <span className="text-foreground line-clamp-3">{deal.event_sales_summary}</span>
+        </div>
+      )}
+
       {deal.latest_note_text && (
         <div
           className="bg-background/50 mt-2 flex min-w-0 items-start gap-1.5 rounded-md px-2 py-1.5"
@@ -113,7 +111,7 @@ export function DealCard({ deal, stage, onEdit, isOverlay }: DealCardProps) {
       )}
 
       <div className="mt-2 flex items-center justify-between">
-        <span className="text-primary text-sm font-bold">
+        <span className="text-foreground text-sm font-bold tabular-nums">
           {canEditSettings ? formatCurrency(deal.value, deal.currency) : '—'}
         </span>
         {deal.expected_close_date && (

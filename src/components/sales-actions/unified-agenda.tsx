@@ -97,6 +97,13 @@ export function UnifiedAgenda() {
   const hasSalesActions = hasAdvancedFeature('sales_actions');
   const [mode, setMode] = useState<AgendaMode>('calendar');
 
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('view') === 'queue') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setMode('queue');
+    }
+  }, []);
+
   if (profileLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
@@ -159,19 +166,21 @@ function SalesWorkQueue() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [queueResponse, tasksResponse] = await Promise.all([
+      const [queueResponse, tasksResponse, inProgressResponse] = await Promise.all([
         fetch('/api/sales/work-queue', { cache: 'no-store' }),
         fetch('/api/sales/tasks?status=open', { cache: 'no-store' }),
+        fetch('/api/sales/tasks?status=in_progress', { cache: 'no-store' }),
       ]);
-      if (!queueResponse.ok || !tasksResponse.ok) {
+      if (!queueResponse.ok || !tasksResponse.ok || !inProgressResponse.ok) {
         throw new Error('Não foi possível carregar a fila comercial.');
       }
-      const [queueBody, tasksBody] = await Promise.all([
+      const [queueBody, tasksBody, inProgressBody] = await Promise.all([
         queueResponse.json(),
         tasksResponse.json(),
+        inProgressResponse.json(),
       ]);
       setQueue(queueBody.queue ?? []);
-      setTasks(tasksBody.tasks ?? []);
+      setTasks([...(tasksBody.tasks ?? []), ...(inProgressBody.tasks ?? [])]);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Falha ao carregar a fila.'

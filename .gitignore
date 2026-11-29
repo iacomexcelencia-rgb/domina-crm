@@ -38,6 +38,7 @@ yarn-error.log*
 .mirror-sessions/
 .local-imports/
 .codex-deploy/
+.recovery/
 leads_evento_*.csv
 .superpowers/
 

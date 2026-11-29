@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { hasManagedScheduling } from '@/lib/product-access/capabilities';
 import { useAuth } from '@/hooks/use-auth';
 import { LogOut, Menu, Settings as SettingsIcon, User } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -14,37 +15,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { AppearanceMenu } from '@/components/layout/appearance-menu';
+import { CompanySelector } from '@/components/layout/company-selector';
 import {
   InstallDominaIosDialog,
   InstallDominaMenuItem,
 } from '@/components/pwa/install-domina-menu-item';
 import { LeadIntakeNotifier } from '@/components/lead-intake/lead-intake-notifier';
-
-const pageTitles: Record<string, string> = {
-  '/dashboard': 'Painel',
-  '/inbox': 'Conversas',
-  '/lead-intake': 'Novos leads',
-  '/notifications': 'Notificacoes',
-  '/contacts': 'Contatos',
-  '/agenda': 'Agenda',
-  '/radar': 'Radar',
-  '/pipelines': 'Funis',
-  '/broadcasts': 'Campanhas',
-  '/automations': 'Automacoes',
-  '/settings': 'Configuracoes',
-  '/billing': 'Assinatura',
-  '/commercial': 'Catálogo e propostas',
-  '/admin': 'Admin global',
-  '/checkout': 'Checkout',
-};
-
-function getPageTitle(pathname: string): string {
-  if (pageTitles[pathname]) return pageTitles[pathname];
-  const match = Object.entries(pageTitles).find(([path]) =>
-    pathname.startsWith(path)
-  );
-  return match ? match[1] : 'Painel';
-}
+import { getPageTitle } from '@/lib/ui/page-title';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
+import { cn } from '@/lib/utils';
 
 interface HeaderProps {
   /** Wired to the shell's drawer state. Used only on mobile — the
@@ -54,9 +33,11 @@ interface HeaderProps {
 
 export function Header({ onOpenSidebar }: HeaderProps) {
   const pathname = usePathname();
-  const { profile, signOut } = useAuth();
+  const { profile, signOut, capabilities, accountId } = useAuth();
+  const designPilot = OFFICIAL_DESIGN;
   const [iosInstallDialogOpen, setIosInstallDialogOpen] = useState(false);
-  const title = getPageTitle(pathname);
+  const title = pathname.startsWith('/broadcasts') && hasManagedScheduling(accountId, capabilities)
+    ? 'Mensagens agendadas' : getPageTitle(pathname);
 
   const initial =
     profile?.full_name?.charAt(0)?.toUpperCase() ??
@@ -70,8 +51,11 @@ export function Header({ onOpenSidebar }: HeaderProps) {
         <button
           type="button"
           onClick={onOpenSidebar}
-          aria-label="Open menu"
-          className="text-muted-foreground hover:bg-muted hover:text-foreground nova:hidden flex h-10 w-10 items-center justify-center rounded-md transition-colors lg:hidden"
+          aria-label="Abrir menu"
+          className={cn(
+            'text-muted-foreground hover:bg-muted hover:text-foreground h-11 w-11 items-center justify-center rounded-md transition-colors',
+            designPilot ? 'flex xl:hidden' : 'nova:hidden flex lg:hidden'
+          )}
         >
           <Menu className="h-5 w-5" />
         </button>
@@ -81,6 +65,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
       </div>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <CompanySelector />
         <LeadIntakeNotifier />
         <AppearanceMenu />
 

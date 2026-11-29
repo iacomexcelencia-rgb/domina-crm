@@ -18,11 +18,7 @@ import {
   type BillingAccount,
 } from '@/lib/billing/status';
 import { DEFAULT_CURRENCY } from '@/lib/currency';
-import {
-  DEFAULT_UI_EXPERIENCE,
-  isUiExperience,
-  type UiExperience,
-} from '@/lib/themes';
+import { hasManagedContract } from '@/lib/billing/managed-contract';
 import {
   canEditSettings as canEditSettingsFor,
   canManageMembers as canManageMembersFor,
@@ -32,13 +28,12 @@ import {
 } from '@/lib/auth/roles';
 import {
   createBaseCapabilities,
-  createLegacyPlatformAdminCapabilities,
   hasAccountFeature,
-  isMissingCapabilitiesSchemaError,
-  resolveAccountCapabilities,
   type AccountCapabilities,
   type AdvancedFeatureKey,
 } from '@/lib/product-access/capabilities';
+import { fetchAccountCapabilities } from '@/lib/product-access/client';
+import { COMPANY_COOKIE } from '@/lib/auth/company-context';
 
 interface Profile {
   id: string;
@@ -52,7 +47,6 @@ interface Profile {
    * #134 — but the column survives for future beta gates.
    */
   beta_features: string[];
-  ui_experience: UiExperience;
   account_id: string | null;
   account_role: AccountRole | null;
 }
@@ -60,6 +54,7 @@ interface Profile {
 interface AccountSummary extends BillingAccount {
   id: string;
   name: string;
+  self_service_billing: boolean;
   /** Default deal currency (ISO-4217). NOT NULL DEFAULT 'USD' in the
    *  DB (migration 021); narrowed to DEFAULT_CURRENCY when absent. */
   default_currency: string;
@@ -101,8 +96,6 @@ interface AuthContextValue {
    *  the settings form so header/sidebar reflect the change without a
    *  full page reload. */
   refreshProfile: () => Promise<void>;
-  /** Persist the user's visual experience without changing account data. */
-  updateUiExperience: (next: UiExperience) => Promise<boolean>;
 
   // ----------------------------------------------------------
   // Account-scoped context (added by the account-sharing series)
@@ -181,35 +174,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true);
     lastFetchedUserIdRef.current = userId;
     try {
-      let { data, error } = await supabase
+      const { data, error } = await supabase
         .from('profiles')
         .select(
-          'id, full_name, email, avatar_url, role, beta_features, ui_experience, account_id, account_role'
+          'id, full_name, email, avatar_url, role, beta_features, account_id, account_role'
         )
         .eq('user_id', userId)
         .maybeSingle();
-
-      // Keep authentication usable during a staged rollout where the app
-      // reaches an environment before the additive preference migration.
-      // Nova stays classic and its selector can remain feature-flagged off;
-      // once the column exists the primary query becomes authoritative.
-      if (error?.code === '42703') {
-        const fallback = await supabase
-          .from('profiles')
-          .select(
-            'id, full_name, email, avatar_url, role, beta_features, account_id, account_role'
-          )
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        data = fallback.data
-          ? {
-              ...fallback.data,
-              ui_experience: DEFAULT_UI_EXPERIENCE,
-            }
-          : null;
-        error = fallback.error;
-      }
 
       if (error) {
         console.error('[AuthProvider] fetchProfile error:', {
@@ -235,29 +206,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // account name lookup itself can't.
         let accountRow: AccountSummary | null = null;
         let accountCapabilities: AccountCapabilities | null = null;
-        let capabilitiesSchemaUnavailable = false;
         let platformAdmin = false;
         if (data.account_id) {
-          const [accountResult, productsResult, featuresResult] =
-            await Promise.all([
-              supabase
-                .from('accounts')
-                // default_currency added in migration 021; narrowed to the
-                // USD fallback below for older schemas where it reads null.
-                .select(
-                  'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, max_whatsapp_connections, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
-                )
-                .eq('id', data.account_id)
-                .maybeSingle(),
-              supabase
-                .from('account_product_entitlements')
-                .select('product_code, is_active, limits')
-                .eq('account_id', data.account_id),
-              supabase
-                .from('account_feature_rollouts')
-                .select('feature_key, is_enabled, limits')
-                .eq('account_id', data.account_id),
-            ]);
+          const [accountResult, capabilitiesResult, selfServiceBilling] = await Promise.all([
+            supabase
+              .from('accounts')
+              // default_currency added in migration 021; narrowed to the
+              // USD fallback below for older schemas where it reads null.
+              .select(
+                'id, name, default_currency, billing_status, trial_started_at, trial_ends_at, billing_period, subscription_started_at, subscription_ends_at, manual_billing_note, billing_updated_at, plan_code, billing_provider, billing_provider_customer_id, billing_provider_subscription_id, billing_cycle_started_at, billing_cycle_ends_at, max_members, max_whatsapp_connections, essential_billing_enabled, radar_credits_enabled, lead_intake_enabled, mirror_send_enabled, mirror_send_beta_enabled'
+              )
+              .eq('id', data.account_id)
+              .maybeSingle(),
+            fetchAccountCapabilities(data.account_id).then(
+              (value) => ({ value, error: null }),
+              (error: unknown) => ({ value: null, error })
+            ),
+            hasManagedContract(supabase, data.account_id)
+              .then((managed) => !managed)
+              .catch((error: unknown) => {
+                console.error('[AuthProvider] Falha ao verificar a modalidade de cobrança', error);
+                return false;
+              }),
+          ]);
           const { data: account, error: accountErr } = accountResult;
           if (accountErr) {
             console.error('[AuthProvider] fetchAccount error:', {
@@ -270,6 +241,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             accountRow = {
               id: account.id,
               name: account.name,
+              self_service_billing: selfServiceBilling,
               default_currency: account.default_currency ?? DEFAULT_CURRENCY,
               billing_status: isBillingStatus(account.billing_status)
                 ? account.billing_status
@@ -309,21 +281,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             };
           }
 
-          accountCapabilities = createBaseCapabilities(data.account_id);
-          if (productsResult.error || featuresResult.error) {
-            capabilitiesSchemaUnavailable =
-              isMissingCapabilitiesSchemaError(productsResult.error) ||
-              isMissingCapabilitiesSchemaError(featuresResult.error);
-            console.error('[AuthProvider] fetchCapabilities error:', {
-              products: productsResult.error,
-              features: featuresResult.error,
-            });
-          } else {
-            accountCapabilities = resolveAccountCapabilities({
-              accountId: data.account_id,
-              products: productsResult.data,
-              features: featuresResult.data,
-            });
+          accountCapabilities =
+            capabilitiesResult.value ?? createBaseCapabilities(data.account_id);
+          if (capabilitiesResult.error) {
+            console.error(
+              '[AuthProvider] fetchCapabilities error:',
+              capabilitiesResult.error
+            );
           }
         }
 
@@ -342,11 +306,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
         }
         platformAdmin = !!platformRow;
-        if (platformAdmin && data.account_id && capabilitiesSchemaUnavailable) {
-          accountCapabilities = createLegacyPlatformAdminCapabilities(
-            data.account_id
-          );
-        }
 
         // Narrow the DB enum into our AccountRole union. The DB
         // constraint should make this unconditional, but a future
@@ -368,9 +327,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // (older deployments running 011 lazily) — `null` reads as no
           // opt-ins, which is the safe default for any future beta gate.
           beta_features: data.beta_features ?? [],
-          ui_experience: isUiExperience(data.ui_experience)
-            ? data.ui_experience
-            : DEFAULT_UI_EXPERIENCE,
           account_id: data.account_id ?? null,
           account_role: accountRole,
         });
@@ -495,6 +451,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
+    document.cookie = `${COMPANY_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict`;
     setUser(null);
     setProfile(null);
     setAccount(null);
@@ -503,43 +460,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.href = '/login';
   }, []);
 
+  const currentUserId = user?.id;
   const refreshProfile = useCallback(async () => {
-    if (!user?.id) return;
-    await fetchProfile(user.id);
-  }, [user?.id, fetchProfile]);
-
-  const updateUiExperience = useCallback(
-    async (next: UiExperience) => {
-      if (!user?.id || !profile) return false;
-
-      const previous = profile.ui_experience;
-      setProfile((current) =>
-        current ? { ...current, ui_experience: next } : current
-      );
-
-      const supabase = createClient();
-      const { error } = await supabase
-        .from('profiles')
-        .update({ ui_experience: next })
-        .eq('user_id', user.id);
-
-      if (error) {
-        console.error('[AuthProvider] updateUiExperience error:', {
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code,
-        });
-        setProfile((current) =>
-          current ? { ...current, ui_experience: previous } : current
-        );
-        return false;
-      }
-
-      return true;
-    },
-    [profile, user?.id]
-  );
+    if (!currentUserId) return;
+    await fetchProfile(currentUserId);
+  }, [currentUserId, fetchProfile]);
 
   // Derive the role booleans once per profile change rather than on
   // every consumer render. Cheap regardless, but the memo also gives
@@ -574,7 +499,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileLoading,
         signOut,
         refreshProfile,
-        updateUiExperience,
         account,
         defaultCurrency: account?.default_currency ?? DEFAULT_CURRENCY,
         isPlatformAdmin,
@@ -608,7 +532,6 @@ export function useAuth(): AuthContextValue {
         window.location.href = '/login';
       },
       refreshProfile: async () => {},
-      updateUiExperience: async () => false,
       account: null,
       isPlatformAdmin: false,
       capabilities: null,

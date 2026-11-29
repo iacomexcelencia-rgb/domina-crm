@@ -40,23 +40,14 @@ export const BRAND_MIGRATION_KEY = 'domina-crm.brand-version';
 export const BRAND_MIGRATION_VERSION = '2026.07-light-institutional';
 
 /**
- * UI EXPERIENCE — independent from luminosity and brand.
- *
- * `classic` preserves the existing product exactly. `nova` activates the
- * premium operational presentation while reusing the same routes, data and
- * business actions. Production only exposes Nova when the public kill switch
- * is enabled; local development keeps it available for visual work.
+ * The refreshed interface is the only product experience. Older profile
+ * values are ignored by the application; no account data migration is needed.
  */
-export const UI_EXPERIENCES = ['classic', 'nova'] as const;
+export const UI_EXPERIENCES = ['nova'] as const;
 
 export type UiExperience = (typeof UI_EXPERIENCES)[number];
 
-export const DEFAULT_UI_EXPERIENCE: UiExperience = 'classic';
-export const UI_EXPERIENCE_STORAGE_KEY = 'domina-crm.ui-experience';
-
-export const NOVA_UI_ENABLED =
-  process.env.NEXT_PUBLIC_NOVA_UI_ENABLED === 'true' ||
-  process.env.NODE_ENV !== 'production';
+export const DEFAULT_UI_EXPERIENCE: UiExperience = 'nova';
 
 export function isUiExperience(value: unknown): value is UiExperience {
   return (

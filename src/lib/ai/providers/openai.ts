@@ -1,4 +1,5 @@
 import { AiError } from '../types'
+import { randomUUID } from 'node:crypto'
 import { MAX_OUTPUT_TOKENS } from '../defaults'
 import {
   mergeConsecutive,
@@ -15,6 +16,8 @@ interface OpenAiResponse {
     prompt_tokens?: number
     completion_tokens?: number
     total_tokens?: number
+    prompt_tokens_details?: { cached_tokens?: number }
+    completion_tokens_details?: { reasoning_tokens?: number }
   }
 }
 
@@ -52,6 +55,17 @@ export async function generateOpenAiTracked(
     maxOutputTokens = MAX_OUTPUT_TOKENS,
   } = args
 
+  const startedAt = Date.now()
+  const recordUsage = (fields: Record<string, string | number>) => {
+    if (args.usageTag !== 'fabi-luna' || model !== 'gpt-6-luna') return
+    console.info('[fabi-model-usage]', {
+      eventId: randomUUID(), tag: args.usageTag, model,
+      reasoningEffort: args.reasoningEffort ?? 'default',
+      at: new Date().toISOString(), elapsedMs: Date.now() - startedAt,
+      ...fields,
+    })
+  }
+
   let res: Response
   try {
     res = await fetch(OPENAI_URL, {
@@ -67,30 +81,38 @@ export async function generateOpenAiTracked(
           ...mergeConsecutive(messages),
         ],
         max_completion_tokens: Math.min(MAX_OUTPUT_TOKENS, maxOutputTokens),
+        ...(args.reasoningEffort ? { reasoning_effort: args.reasoningEffort } : {}),
+        ...(args.responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })
   } catch (err) {
+    recordUsage({ outcome: 'network_error' })
     throw toNetworkError(err)
   }
 
   if (!res.ok) {
+    recordUsage({ outcome: 'http_error', httpStatus: res.status })
     throw await providerHttpError('OpenAI', res)
   }
 
   const data = (await res.json().catch(() => null)) as OpenAiResponse | null
   const text = data?.choices?.[0]?.message?.content
-  if (!text || typeof text !== 'string' || !text.trim()) {
-    throw new AiError('OpenAI returned an empty response.', {
-      code: 'empty_response',
-    })
-  }
-  const inputTokens = Math.max(0, Math.floor(data.usage?.prompt_tokens ?? 0))
-  const outputTokens = Math.max(0, Math.floor(data.usage?.completion_tokens ?? 0))
+  const inputTokens = Math.max(0, Math.floor(data?.usage?.prompt_tokens ?? 0))
+  const outputTokens = Math.max(0, Math.floor(data?.usage?.completion_tokens ?? 0))
   const totalTokens = Math.max(
     inputTokens + outputTokens,
-    Math.floor(data.usage?.total_tokens ?? 0),
+    Math.floor(data?.usage?.total_tokens ?? 0),
   )
+  recordUsage({
+    outcome: typeof text === 'string' && text.trim() ? 'generated' : 'empty_response',
+    httpStatus: res.status, inputTokens, outputTokens, totalTokens,
+    cachedInputTokens: Math.max(0, Math.floor(data?.usage?.prompt_tokens_details?.cached_tokens ?? 0)),
+    reasoningTokens: Math.max(0, Math.floor(data?.usage?.completion_tokens_details?.reasoning_tokens ?? 0)),
+  })
+  if (!text || typeof text !== 'string' || !text.trim()) {
+    throw new AiError('OpenAI returned an empty response.', { code: 'empty_response' })
+  }
 
   return {
     text,

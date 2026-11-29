@@ -6,7 +6,7 @@
 // whether the account is on OpenAI or Anthropic.
 // ============================================================
 
-export type AiProvider = 'openai' | 'anthropic'
+export type AiProvider = 'openai' | 'anthropic' | 'groq' | 'openrouter'
 
 /**
  * Account AI setup, decrypted and ready to use. Produced by
@@ -25,6 +25,10 @@ export interface AiConfig {
    *  knowledge base is embedded and semantic retrieval turns on; when
    *  null, retrieval falls back to lexical full-text search. */
   embeddingsApiKey: string | null
+  /** Server-selected account/model policy; never supplied by customer messages. */
+  reasoningEffort?: 'low'
+  /** Non-sensitive tag for scoped operational usage metrics. */
+  usageTag?: string
 }
 
 /** A single conversation turn in the shape both providers accept. */
@@ -49,10 +53,12 @@ export interface GenerateResult {
 export class AiError extends Error {
   readonly code: string
   readonly status: number
-  constructor(message: string, opts: { code?: string; status?: number } = {}) {
+  readonly retryAfterMs?: number
+  constructor(message: string, opts: { code?: string; status?: number; retryAfterMs?: number } = {}) {
     super(message)
     this.name = 'AiError'
     this.code = opts.code ?? 'ai_error'
     this.status = opts.status ?? 502
+    this.retryAfterMs = opts.retryAfterMs
   }
 }

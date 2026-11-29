@@ -14,6 +14,7 @@ interface ProcessFirstInboundLeadInput {
 export async function processFirstInboundLead(
   client: Pick<SupabaseClient, 'rpc'>,
   input: ProcessFirstInboundLeadInput,
+  options: { throwOnError?: boolean } = {},
 ): Promise<FirstInboundLeadResult | null> {
   const { data, error } = await client.rpc('process_first_inbound_lead', {
     p_account_id: input.accountId,
@@ -25,6 +26,7 @@ export async function processFirstInboundLead(
   })
 
   if (error) {
+    if (options.throwOnError) throw error
     console.error('[lead-intake] process_first_inbound_lead failed:', error)
     return null
   }

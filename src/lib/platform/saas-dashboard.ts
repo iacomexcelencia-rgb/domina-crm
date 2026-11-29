@@ -11,6 +11,7 @@ export interface SaasAccountRow {
   subscription_started_at?: string | null;
   subscription_ends_at?: string | null;
   max_whatsapp_connections?: number | null;
+  managed_monthly_fee_cents?: number;
 }
 
 export interface SaasBillingOrderRow {
@@ -128,17 +129,29 @@ export function buildSaasDashboard(input: SaasDashboardInput) {
   );
   const accounts = input.accounts;
   const activeAccounts = accounts.filter(
-    (account) => account.billing_status === 'active'
+    (account) => account.billing_status === 'active' &&
+      (account.managed_monthly_fee_cents === undefined ||
+        !account.subscription_ends_at ||
+        (validTime(account.subscription_ends_at) ?? 0) > now.getTime())
   );
   const activeOrLifetime = accounts.filter((account) =>
     ACTIVE_BILLING.has(account.billing_status)
   );
-
-  const mrrCents = activeAccounts.reduce(
-    (sum, account) =>
-      sum + dominaMonthlyCents(account.max_whatsapp_connections ?? 1),
+  const managedAccounts = activeAccounts.filter(
+    (account) => account.managed_monthly_fee_cents !== undefined
+  );
+  const managedMrrCents = managedAccounts.reduce(
+    (sum, account) => sum + (account.managed_monthly_fee_cents ?? 0),
     0
   );
+
+  const mrrCents = managedMrrCents + activeAccounts
+    .filter((account) => account.managed_monthly_fee_cents === undefined)
+    .reduce(
+      (sum, account) =>
+        sum + dominaMonthlyCents(account.max_whatsapp_connections ?? 1),
+      0
+    );
   const paidOrders = input.billingOrders.filter(
     (order) => order.status === 'paid' && order.paid_at
   );
@@ -297,6 +310,8 @@ export function buildSaasDashboard(input: SaasDashboardInput) {
         (account) => account.billing_status === 'canceled'
       ).length,
       mrrCents,
+      managedMrrCents,
+      managedActiveAccounts: managedAccounts.length,
       revenueCents,
       revenueChangePercent: percentChange(revenueCents, previousRevenueCents),
       pendingRevenueCents,

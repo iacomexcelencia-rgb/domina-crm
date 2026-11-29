@@ -62,7 +62,7 @@ export function buildMediaPath(
 }
 
 export interface UploadAccountMediaResult {
-  /** Public URL Meta can fetch at send time. */
+  /** Stable storage identifier. chat-media is rendered through auth and signed only at send time. */
   publicUrl: string;
   /** Storage object path (account-scoped). */
   path: string;

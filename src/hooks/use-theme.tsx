@@ -12,17 +12,12 @@ import {
 import {
   DEFAULT_MODE,
   DEFAULT_THEME,
-  DEFAULT_UI_EXPERIENCE,
   MODE_STORAGE_KEY,
-  NOVA_UI_ENABLED,
   STORAGE_KEY,
-  UI_EXPERIENCE_STORAGE_KEY,
   isMode,
   isThemeId,
-  isUiExperience,
   type Mode,
   type ThemeId,
-  type UiExperience,
 } from '@/lib/themes';
 
 /**
@@ -48,8 +43,6 @@ interface ThemeContextValue {
   mode: Mode;
   setMode: (next: Mode) => void;
   toggleMode: () => void;
-  experience: UiExperience;
-  setExperience: (next: UiExperience) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -83,27 +76,9 @@ function readInitialMode(): Mode {
   return DEFAULT_MODE;
 }
 
-function readInitialExperience(): UiExperience {
-  if (!NOVA_UI_ENABLED || typeof window === 'undefined') {
-    return DEFAULT_UI_EXPERIENCE;
-  }
-  const fromAttr = document.documentElement.dataset.ui;
-  if (isUiExperience(fromAttr)) return fromAttr;
-  try {
-    const stored = localStorage.getItem(UI_EXPERIENCE_STORAGE_KEY);
-    if (isUiExperience(stored)) return stored;
-  } catch {
-    // The DOM default remains the safe classic experience.
-  }
-  return DEFAULT_UI_EXPERIENCE;
-}
-
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeId>(readInitialTheme);
   const [mode, setModeState] = useState<Mode>(readInitialMode);
-  const [experience, setExperienceState] = useState<UiExperience>(
-    readInitialExperience
-  );
 
   const setTheme = useCallback((next: ThemeId) => {
     setThemeState(next);
@@ -134,19 +109,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setMode(mode === 'dark' ? 'light' : 'dark');
   }, [mode, setMode]);
 
-  const setExperience = useCallback((next: UiExperience) => {
-    if (!NOVA_UI_ENABLED) return;
-    setExperienceState(next);
-    if (typeof document !== 'undefined') {
-      document.documentElement.dataset.ui = next;
-    }
-    try {
-      localStorage.setItem(UI_EXPERIENCE_STORAGE_KEY, next);
-    } catch {
-      // Keep the in-memory choice for the current tab.
-    }
-  }, []);
-
   // Sync from other tabs — change theme or mode in tab A, tab B
   // catches up without a refresh.
   useEffect(() => {
@@ -165,19 +127,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
-      if (
-        NOVA_UI_ENABLED &&
-        e.key === UI_EXPERIENCE_STORAGE_KEY &&
-        isUiExperience(e.newValue) &&
-        e.newValue !== experience
-      ) {
-        setExperienceState(e.newValue);
-        document.documentElement.dataset.ui = e.newValue;
-      }
     }
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [theme, mode, experience]);
+  }, [theme, mode]);
 
   return (
     <ThemeContext.Provider
@@ -187,8 +140,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         mode,
         setMode,
         toggleMode,
-        experience,
-        setExperience,
       }}
     >
       {children}
@@ -208,8 +159,6 @@ export function useTheme(): ThemeContextValue {
       mode: DEFAULT_MODE,
       setMode: () => {},
       toggleMode: () => {},
-      experience: DEFAULT_UI_EXPERIENCE,
-      setExperience: () => {},
     };
   }
   return ctx;

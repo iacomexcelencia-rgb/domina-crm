@@ -141,13 +141,13 @@ export function ManageBookingPage({ token }: { token: string }) {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#071126] px-4 py-12 text-white">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden glass-canvas px-4 py-12 text-foreground">
       <div className="pointer-events-none absolute top-0 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-blue-600/20 blur-3xl" />
-      <main className="relative w-full max-w-xl rounded-3xl border border-white/10 bg-white/[0.06] p-6 shadow-2xl sm:p-9">
-        <div className="flex size-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-300">
+      <main className="relative w-full max-w-xl rounded-3xl glass-panel border border-border p-6 shadow-2xl sm:p-9">
+        <div className="flex size-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-800 dark:text-blue-300">
           <CalendarClock />
         </div>
-        <p className="mt-6 text-xs font-semibold tracking-[0.22em] text-blue-300 uppercase">
+        <p className="mt-6 text-xs font-semibold tracking-[0.22em] text-blue-800 dark:text-blue-300 uppercase">
           DOMINA Agenda
         </p>
         <h1 className="font-heading mt-2 text-3xl font-bold">
@@ -158,10 +158,10 @@ export function ManageBookingPage({ token }: { token: string }) {
             <LoaderCircle className="size-4 animate-spin" /> Carregando...
           </p>
         ) : error && !data ? (
-          <p className="mt-6 text-red-400">{error}</p>
+          <p className="mt-6 text-red-700 dark:text-red-300">{error}</p>
         ) : data ? (
           <div className="mt-8 space-y-6">
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+            <div className="rounded-2xl border border-border bg-card p-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="font-semibold">{data.bookingType?.name}</p>
@@ -186,7 +186,7 @@ export function ManageBookingPage({ token }: { token: string }) {
             {['confirmed', 'rescheduled'].includes(data.reservation.status) ? (
               <div className="grid gap-3">
                 {rescheduling ? (
-                  <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
+                  <div className="rounded-2xl border border-border bg-card p-4">
                     <label className="grid gap-2 text-sm font-medium">
                       Nova data
                       <input
@@ -208,7 +208,7 @@ export function ManageBookingPage({ token }: { token: string }) {
                             key={slot.start}
                             type="button"
                             onClick={() => setSelectedStart(slot.start)}
-                            className={`rounded-lg border px-2 py-2 text-sm ${selectedStart === slot.start ? 'border-blue-400 bg-blue-500' : 'border-white/10 bg-white/5'}`}
+                            className={`rounded-lg border px-2 py-2 text-sm ${selectedStart === slot.start ? 'border-blue-400 bg-blue-700 text-white' : 'border-border bg-card'}`}
                           >
                             {slot.label}
                           </button>
@@ -264,7 +264,7 @@ export function ManageBookingPage({ token }: { token: string }) {
                 Este agendamento não está mais ativo.
               </p>
             )}
-            {error ? <p className="text-sm text-red-400">{error}</p> : null}
+            {error ? <p className="text-sm text-red-700 dark:text-red-300">{error}</p> : null}
           </div>
         ) : null}
       </main>
@@ -276,7 +276,7 @@ function Status({ status }: { status: string }) {
   const active = status === 'confirmed' || status === 'rescheduled';
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/10 text-white/60'}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${active ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}
     >
       {active ? <Check className="size-3" /> : <RotateCcw className="size-3" />}
       {status === 'rescheduled'

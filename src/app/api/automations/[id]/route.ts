@@ -16,7 +16,7 @@ async function requireUser() {
   const {
     data: { user },
   } = await supabase.auth.getUser()
-  return user
+  return { user, supabase }
 }
 
 export async function GET(
@@ -24,11 +24,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params
-  const user = await requireUser()
+  const { user, supabase } = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const admin = supabaseAdmin()
-  const { data: automation, error } = await admin
+  const { data: automation, error } = await supabase
     .from('automations')
     .select('*')
     .eq('id', id)
@@ -47,7 +46,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params
-  const user = await requireUser()
+  const { user, supabase } = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const body = await request.json().catch(() => null)
@@ -57,7 +56,7 @@ export async function PATCH(
 
   // Ownership check before we touch anything. Load the fields we need
   // to compute the post-patch "effective" state for validation.
-  const { data: existing } = await admin
+  const { data: existing } = await supabase
     .from('automations')
     .select('id, user_id, is_active, trigger_type, trigger_config')
     .eq('id', id)
@@ -79,7 +78,7 @@ export async function PATCH(
 
   // If this PATCH leaves the automation active (either explicitly
   // activating it OR editing an already-active one), validate the
-  // merged configuration first. Activation is the natural gate — drafts
+  // merged configuration first. Activation is the natural gate â€” drafts
   // are still allowed to be incomplete.
   const willBeActive =
     typeof update.is_active === 'boolean' ? update.is_active : existing.is_active
@@ -125,10 +124,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params
-  const user = await requireUser()
+  const { user, supabase } = await requireUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const { error } = await supabaseAdmin()
+  const { error } = await supabase
     .from('automations')
     .delete()
     .eq('id', id)

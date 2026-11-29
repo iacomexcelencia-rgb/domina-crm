@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { useMemo } from "react";
-import type { Deal, PipelineStage } from "@/types";
+import { useMemo } from 'react';
+import type { Deal, PipelineStage } from '@/types';
 import {
   DollarSign,
   TrendingUp,
@@ -10,15 +10,25 @@ import {
   Trophy,
   XCircle,
   Info,
-} from "lucide-react";
+  UsersRound,
+  Megaphone,
+  HeartHandshake,
+  Clock3,
+  TicketCheck,
+} from 'lucide-react';
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useAuth } from "@/hooks/use-auth";
-import { formatCurrency } from "@/lib/currency";
+} from '@/components/ui/tooltip';
+import { useAuth } from '@/hooks/use-auth';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
+import { formatCurrency } from '@/lib/currency';
+import {
+  buildOperationalPipelineSummary,
+  MOVING_ACCOUNT_ID,
+} from '@/lib/deals/board-view';
 
 interface PipelineAnalyticsProps {
   stages: PipelineStage[];
@@ -32,7 +42,7 @@ interface PipelineAnalyticsProps {
  */
 function computeStageProbability(
   stage: PipelineStage,
-  sortedStages: PipelineStage[],
+  sortedStages: PipelineStage[]
 ): number {
   const n = sortedStages.length;
   if (n <= 1) return 1;
@@ -46,15 +56,17 @@ function computeStageProbability(
 }
 
 export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
-  const { defaultCurrency, canEditSettings } = useAuth();
+  const { defaultCurrency, canEditSettings, accountId } = useAuth();
+  const isMoving = accountId === MOVING_ACCOUNT_ID;
+  const designPilot = OFFICIAL_DESIGN;
   const sortedStages = useMemo(
     () => [...stages].sort((a, b) => a.position - b.position),
-    [stages],
+    [stages]
   );
 
   const stats = useMemo(() => {
-    const active = deals.filter((d) => d.status !== "lost");
-    const openDeals = active.filter((d) => d.status !== "won");
+    const active = deals.filter((d) => d.status !== 'lost');
+    const openDeals = active.filter((d) => d.status !== 'won');
 
     const totalCount = active.length;
     const totalValue = active.reduce((sum, d) => sum + Number(d.value || 0), 0);
@@ -75,10 +87,10 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
       return ts ? new Date(ts) >= monthStart : false;
     };
     const wonThisMonth = deals.filter(
-      (d) => d.status === "won" && thisMonth(d),
+      (d) => d.status === 'won' && thisMonth(d)
     ).length;
     const lostThisMonth = deals.filter(
-      (d) => d.status === "lost" && thisMonth(d),
+      (d) => d.status === 'lost' && thisMonth(d)
     ).length;
 
     return {
@@ -91,53 +103,118 @@ export function PipelineAnalytics({ stages, deals }: PipelineAnalyticsProps) {
     };
   }, [deals, sortedStages]);
 
+  const operational = useMemo(
+    () => buildOperationalPipelineSummary(sortedStages, deals, accountId),
+    [accountId, deals, sortedStages]
+  );
+
   return (
     <TooltipProvider>
-      <div
-        className={`grid grid-cols-2 gap-3 rounded-xl border border-border bg-card/60 p-4 sm:grid-cols-3 ${
-          canEditSettings ? "xl:grid-cols-6" : "xl:grid-cols-3"
-        }`}
-      >
-        <Metric
-          icon={<BarChart3 className="h-4 w-4 text-muted-foreground" />}
-          label="Total de negócios"
-          value={String(stats.totalCount)}
-          tooltip="Quantidade de negócios neste funil que não estão marcados como perdidos. Negócios ganhos ainda entram na conta."
-        />
-        {canEditSettings && (
-          <>
+      <div className={designPilot ? 'domina-pipeline-metrics space-y-2' : 'space-y-3'}>
+        <section
+          aria-labelledby="pipeline-operational-summary"
+          className={designPilot ? 'border-border bg-card rounded-lg border p-3' : 'border-border bg-card/60 rounded-xl border p-4'}
+        >
+          <div className={designPilot ? 'mb-2' : 'mb-3'}>
+            <h2
+              id="pipeline-operational-summary"
+              className="text-foreground text-sm font-semibold"
+            >
+              Resumo operacional
+            </h2>
+            <p className="text-muted-foreground text-xs">
+              Origens principais e avanço comercial dos leads deste funil.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
             <Metric
-              icon={<DollarSign className="h-4 w-4 text-primary" />}
-              label="Valor do funil"
-              value={formatCurrency(stats.totalValue, defaultCurrency)}
-              tooltip="Soma dos valores de todos os negócios deste funil, excluindo negócios marcados como perdidos."
+              icon={<UsersRound className="h-4 w-4 text-blue-400" />}
+              label="Base de contatos"
+              value={String(operational.baseContacts)}
+              tooltip="Leads únicos deste funil cujo contato possui a etiqueta BASE DE CONTATOS. Um mesmo lead pode também possuir a etiqueta TRÁFEGO PAGO."
             />
             <Metric
-              icon={<Target className="h-4 w-4 text-blue-400" />}
-              label="Ticket médio"
-              value={formatCurrency(stats.avgValue, defaultCurrency)}
-              tooltip="Valor do funil dividido pelo total de negócios: o valor médio de um negócio não perdido."
+              icon={<Megaphone className="h-4 w-4 text-purple-400" />}
+              label="Tráfego pago"
+              value={String(operational.paidTraffic)}
+              tooltip="Leads únicos deste funil cujo contato possui a etiqueta TRÁFEGO PAGO."
             />
             <Metric
-              icon={<TrendingUp className="h-4 w-4 text-purple-400" />}
-              label="Valor ponderado"
-              value={formatCurrency(stats.weightedValue, defaultCurrency)}
-              tooltip="Receita esperada: valor de cada negócio aberto multiplicado pela probabilidade da etapa. A primeira etapa vale cerca de 10%, as seguintes avançam até 90% e Ganho vale 100%. Perdidos são excluídos."
+              icon={<HeartHandshake className="h-4 w-4 text-amber-400" />}
+              label="Interessados"
+              value={String(operational.interested)}
+              tooltip={isMoving
+                ? 'Negócios que estão na etapa Interessado / Reunião deste funil.'
+                : 'Leads únicos que estão atualmente na etapa Interessado deste funil.'}
             />
-          </>
-        )}
-        <Metric
-          icon={<Trophy className="h-4 w-4 text-primary" />}
-          label="Ganhos no mês"
-          value={String(stats.wonThisMonth)}
-          tooltip="Negócios marcados como ganhos desde o primeiro dia do mês atual."
-        />
-        <Metric
-          icon={<XCircle className="h-4 w-4 text-red-400" />}
-          label="Perdidos no mês"
-          value={String(stats.lostThisMonth)}
-          tooltip="Negócios marcados como perdidos desde o primeiro dia do mês atual."
-        />
+            <Metric
+              icon={<Clock3 className="h-4 w-4 text-orange-400" />}
+              label="Pagamento pendente"
+              value={String(operational.paymentPending)}
+              tooltip="Leads únicos que estão atualmente na etapa Pagamento pendente deste funil."
+            />
+            <Metric
+              icon={<TicketCheck className="h-4 w-4 text-emerald-400" />}
+              label="Comprou"
+              value={String(operational.purchased)}
+              tooltip={isMoving
+                ? 'Negócios com status Ganho neste funil, em qualquer etapa.'
+                : 'Leads únicos que estão atualmente na etapa Comprou deste funil.'}
+            />
+          </div>
+        </section>
+
+        <details open={!designPilot} className={designPilot ? 'border-border bg-card rounded-lg border' : ''}>
+          <summary className={designPilot ? 'text-foreground hover:bg-muted/50 cursor-pointer px-4 py-3 text-sm font-medium' : 'hidden'}>
+            Mais indicadores · receita e resultados
+          </summary>
+          <div
+            className={`border-border grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 ${
+              canEditSettings ? 'xl:grid-cols-6' : 'xl:grid-cols-3'
+            } ${designPilot ? 'border-t' : 'bg-card/60 rounded-xl border'}`}
+          >
+          <Metric
+            icon={<BarChart3 className="text-muted-foreground h-4 w-4" />}
+            label="Total de negócios"
+            value={String(stats.totalCount)}
+            tooltip="Quantidade de negócios neste funil que não estão marcados como perdidos. Negócios ganhos ainda entram na conta."
+          />
+          {canEditSettings && (
+            <>
+              <Metric
+                icon={<DollarSign className="text-primary h-4 w-4" />}
+                label="Valor do funil"
+                value={formatCurrency(stats.totalValue, defaultCurrency)}
+                tooltip="Soma dos valores de todos os negócios deste funil, excluindo negócios marcados como perdidos."
+              />
+              <Metric
+                icon={<Target className="h-4 w-4 text-blue-400" />}
+                label="Ticket médio"
+                value={formatCurrency(stats.avgValue, defaultCurrency)}
+                tooltip="Valor do funil dividido pelo total de negócios: o valor médio de um negócio não perdido."
+              />
+              <Metric
+                icon={<TrendingUp className="h-4 w-4 text-purple-400" />}
+                label="Valor ponderado"
+                value={formatCurrency(stats.weightedValue, defaultCurrency)}
+                tooltip="Receita esperada: valor de cada negócio aberto multiplicado pela probabilidade da etapa. A primeira etapa vale cerca de 10%, as seguintes avançam até 90% e Ganho vale 100%. Perdidos são excluídos."
+              />
+            </>
+          )}
+          <Metric
+            icon={<Trophy className="text-primary h-4 w-4" />}
+            label="Ganhos no mês"
+            value={String(stats.wonThisMonth)}
+            tooltip="Negócios marcados como ganhos desde o primeiro dia do mês atual."
+          />
+          <Metric
+            icon={<XCircle className="h-4 w-4 text-red-400" />}
+            label="Perdidos no mês"
+            value={String(stats.lostThisMonth)}
+            tooltip="Negócios marcados como perdidos desde o primeiro dia do mês atual."
+          />
+          </div>
+        </details>
       </div>
     </TooltipProvider>
   );
@@ -155,8 +232,8 @@ function Metric({
   tooltip: string;
 }) {
   return (
-    <div className="rounded-lg bg-muted/50 p-3">
-      <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+    <div className="bg-muted/50 rounded-lg p-3">
+      <div className="domina-metric-label text-muted-foreground flex items-center gap-1.5 text-[10px] font-medium tracking-wide uppercase">
         {icon}
         <span>{label}</span>
         <Tooltip>
@@ -165,7 +242,7 @@ function Metric({
               <button
                 type="button"
                 aria-label={`Como ${label} é calculado`}
-                className="ml-auto text-muted-foreground hover:text-foreground focus:outline-none"
+                className="text-muted-foreground hover:text-foreground ml-auto focus:outline-none"
               />
             }
           >
@@ -176,7 +253,7 @@ function Metric({
           </TooltipContent>
         </Tooltip>
       </div>
-      <p className="mt-1 text-base font-semibold text-foreground">{value}</p>
+      <p className="domina-metric-value text-foreground mt-1 text-base font-semibold">{value}</p>
     </div>
   );
 }

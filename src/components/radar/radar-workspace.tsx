@@ -39,6 +39,7 @@ import {
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useAuth } from '@/hooks/use-auth';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -111,6 +112,7 @@ async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export function RadarWorkspace() {
+  const { account } = useAuth();
   const [snapshot, setSnapshot] = useState<RadarSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeView, setActiveView] = useState<RadarView>('automatico');
@@ -520,7 +522,7 @@ export function RadarWorkspace() {
 
   return (
     <div className="space-y-5">
-      <div className="nova:relative nova:overflow-hidden nova:rounded-[1.5rem] nova:border nova:border-border/70 nova:bg-[linear-gradient(130deg,var(--card),color-mix(in_oklch,var(--primary)_8%,var(--card)))] nova:p-6 nova:shadow-[var(--nova-shadow-lg)] flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+      <div className="nova:relative nova:overflow-hidden nova:rounded-[1.5rem] nova:border nova:border-border/70 glass-panel nova:p-6 nova:shadow-[var(--nova-shadow-lg)] flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-3xl">
           <div className="mb-2 flex items-center gap-2">
             <span className="bg-primary/10 text-primary flex size-9 items-center justify-center rounded-lg">
@@ -607,7 +609,9 @@ export function RadarWorkspace() {
                 </p>
                 {snapshot.credits.lowBalance ? (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
-                    Saldo baixo. Recarregue para não interromper a prospecção.
+                    {account?.self_service_billing
+                      ? 'Saldo baixo. Recarregue para não interromper a prospecção.'
+                      : 'Saldo baixo. Fale com a equipe responsável para recarregar.'}
                   </p>
                 ) : null}
               </div>
@@ -649,9 +653,11 @@ export function RadarWorkspace() {
                 )}
               </div>
             </details>
-            <Button render={<Link href="/billing?product=radar_100" />}>
-              Adicionar créditos
-            </Button>
+            {account?.self_service_billing && (
+              <Button render={<Link href="/billing?product=radar_100" />}>
+                Adicionar créditos
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : null}

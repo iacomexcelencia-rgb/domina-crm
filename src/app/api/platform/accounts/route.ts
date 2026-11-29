@@ -13,6 +13,8 @@ import {
   parseCreateCompanyAccountInput,
   provisionCompanyAccount,
 } from '@/lib/platform/company-provisioning';
+import { isMissingCapabilitiesSchemaError } from '@/lib/product-access/capabilities';
+import { isMissingManagedContractsTable } from '@/lib/billing/managed-contract';
 
 export const runtime = 'nodejs';
 
@@ -47,7 +49,7 @@ export async function GET(request: Request) {
     const ids = accountIds.length
       ? accountIds
       : ['00000000-0000-0000-0000-000000000000'];
-    const [profilesResult, productsResult, featuresResult] = await Promise.all([
+    const [profilesResult, productsResult, featuresResult, contractsResult] = await Promise.all([
       admin
         .from('profiles')
         .select('account_id, user_id, full_name, email, account_role')
@@ -60,7 +62,17 @@ export async function GET(request: Request) {
         .from('account_feature_rollouts')
         .select('account_id, feature_key, is_enabled')
         .in('account_id', ids),
+      admin
+        .from('managed_service_contracts')
+        .select('account_id, monthly_fee_cents, product_name')
+        .in('account_id', ids),
     ]);
+    if (contractsResult.error && !isMissingManagedContractsTable(contractsResult.error)) {
+      throw contractsResult.error;
+    }
+    const contractByAccount = new Map(
+      (contractsResult.data ?? []).map((row) => [row.account_id, row])
+    );
     const { data: profiles, error: profilesErr } = profilesResult;
 
     if (profilesErr) {
@@ -73,7 +85,15 @@ export async function GET(request: Request) {
         { status: 500 }
       );
     }
-    if (productsResult.error || featuresResult.error) {
+    const capabilitiesUnavailable =
+      isMissingCapabilitiesSchemaError(productsResult.error) ||
+      isMissingCapabilitiesSchemaError(featuresResult.error);
+    if (
+      (productsResult.error &&
+        !isMissingCapabilitiesSchemaError(productsResult.error)) ||
+      (featuresResult.error &&
+        !isMissingCapabilitiesSchemaError(featuresResult.error))
+    ) {
       console.error('[GET /api/platform/accounts] capabilities error:', {
         products: productsResult.error,
         features: featuresResult.error,
@@ -103,6 +123,7 @@ export async function GET(request: Request) {
         owner_email: owner?.email ?? null,
         owner_name: owner?.full_name ?? null,
         member_count: members.length,
+        managed_contract: contractByAccount.get(account.id) ?? null,
         advanced_enabled: (productsResult.data ?? []).some(
           (product) =>
             product.account_id === account.id &&
@@ -128,7 +149,10 @@ export async function GET(request: Request) {
         )
       : rows;
 
-    return NextResponse.json({ accounts: filtered });
+    return NextResponse.json({
+      accounts: filtered,
+      capabilities_available: !capabilitiesUnavailable,
+    });
   } catch (err) {
     return toErrorResponse(err);
   }

@@ -269,6 +269,9 @@ export interface Conversation {
   whatsapp_config_id?: string | null;
   status: ConversationStatus;
   assigned_agent_id?: string;
+  ai_paused_until?: string | null;
+  ai_last_human_at?: string | null;
+  ai_autoreply_disabled?: boolean;
   last_message_text?: string;
   last_message_at?: string;
   unread_count: number;
@@ -587,6 +590,7 @@ export interface Deal {
   value: number;
   currency?: string;
   notes?: string;
+  event_sales_summary?: string | null;
   latest_note_text?: string | null;
   latest_note_at?: string | null;
   financial?: DealFinancial | DealFinancial[] | null;

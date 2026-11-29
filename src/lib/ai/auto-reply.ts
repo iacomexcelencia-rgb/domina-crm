@@ -16,6 +16,7 @@ interface DispatchArgs {
   /** The account's WhatsApp config owner, used for the outbound send's
    *  audit columns (mirrors how the flow runner passes it through). */
   configOwnerUserId: string;
+  mirrorReceipt?: { id: string; workerId: string };
 }
 
 /**
@@ -45,6 +46,12 @@ export async function dispatchInboundToAiReply(
   try {
     const db = supabaseAdmin();
 
+    if (args.mirrorReceipt) {
+      const { data, error } = await db.from('managed_service_contracts')
+        .select('account_id').eq('account_id', accountId).maybeSingle();
+      if (error && !['42P01','PGRST205'].includes(error.code)) throw error;
+      if (!data) return;
+    }
     if (!(await isAccountFeatureEnabled(db, accountId, 'agents'))) return;
 
     const config = await loadAiConfig(db, accountId);
@@ -102,6 +109,15 @@ export async function dispatchInboundToAiReply(
       messages,
     });
 
+    if (args.mirrorReceipt) {
+      const { error } = await db.rpc('finish_managed_mirror_reply', {
+        p_event: args.mirrorReceipt.id, p_worker: args.mirrorReceipt.workerId,
+        p_conversation: conversationId, p_body: handoff || !text ? null : text,
+      });
+      if (error) throw error;
+      return;
+    }
+
     if (handoff || !text) {
       // The model can't (or shouldn't) answer — stop auto-replying on
       // this thread and leave the inbound unanswered so it surfaces in
@@ -135,6 +151,7 @@ export async function dispatchInboundToAiReply(
       text,
     });
   } catch (err) {
+    if (args.mirrorReceipt) throw err;
     console.error('[ai auto-reply] dispatch failed:', err);
   }
 }

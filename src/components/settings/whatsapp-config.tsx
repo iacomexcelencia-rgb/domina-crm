@@ -44,6 +44,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { SettingsPanelHead } from './settings-panel-head';
 import { MirrorChannelsManager } from './mirror-channels-manager';
+import { useAuth } from '@/hooks/use-auth';
 
 type Provider = 'meta' | 'evolution' | 'zapi' | 'baileys';
 type QrProvider = Exclude<Provider, 'meta'>;
@@ -128,7 +129,7 @@ const providerCopy: Record<
   baileys: {
     label: 'DOMINA Mirror',
     description:
-      'Conexão por QR Code para enviar e receber mensagens de texto pelo CRM.',
+      'Conexão por QR Code para enviar e receber mensagens e arquivos pelo CRM.',
     badge: 'QR Code',
   },
 };
@@ -153,6 +154,17 @@ function statusTone(status: ProviderConfigResponse['provider_status']) {
 }
 
 export function WhatsAppConfig() {
+  const { capabilities, profileLoading, account } = useAuth();
+  if (profileLoading) return null;
+  const managedMirror = capabilities?.limits.mirror_only === true;
+  const singleChannel = managedMirror && account?.max_whatsapp_connections === 1;
+  if (managedMirror && !singleChannel) {
+    return <MirrorChannelsManager />;
+  }
+  return <WhatsAppProviderSettings singleChannel={singleChannel} />;
+}
+
+function WhatsAppProviderSettings({ singleChannel }: { singleChannel: boolean }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Provider>('meta');
@@ -641,7 +653,9 @@ export function WhatsAppConfig() {
     <section className="animate-in fade-in-50 space-y-6 duration-200">
       <SettingsPanelHead
         title="Conexão do WhatsApp"
-        description="A mesma caixa de entrada pode usar a API oficial da Meta ou uma conexão por QR Code."
+        description={singleChannel
+          ? 'Escolha o provedor para o WhatsApp da empresa.'
+          : 'A mesma caixa de entrada pode usar a API oficial da Meta ou uma conexão por QR Code.'}
       />
 
       <Alert className="border-amber-300 bg-amber-50 text-amber-950">
@@ -650,8 +664,9 @@ export function WhatsAppConfig() {
         <AlertDescription>
           Evolution e Z-API são alternativas não oficiais, indicadas para
           atendimento 1:1. DOMINA Mirror usa o WhatsApp Web para enviar e
-          receber mensagens de texto pelo CRM. Campanhas, mídias e modelos
-          oficiais ficam disponíveis apenas pela API oficial da Meta.
+          receber textos, imagens, documentos e áudios pelo CRM. Modelos
+          aprovados pela Meta pertencem à API oficial. Agendamentos pelo Mirror
+          dependem da liberação do recurso para a conta.
         </AlertDescription>
       </Alert>
 
@@ -910,18 +925,22 @@ export function WhatsAppConfig() {
         </TabsContent>
 
         <TabsContent value="baileys">
-          <SimplifiedBaileysMirrorPanel
-            config={config}
-            busy={busy}
-            onConnect={() => void connectMirror(false)}
-            onContinue={() => {
-              setMirrorDialogOpen(true);
-              void fetchMirrorStatus();
-            }}
-            onReplace={() => void replaceMirror()}
-            onDisconnect={() => void disconnectMirror()}
-          />
-          <MirrorChannelsManager />
+          {(!singleChannel || activeProvider !== 'baileys') && (
+            <SimplifiedBaileysMirrorPanel
+              config={config}
+              busy={busy}
+              onConnect={() => void connectMirror(false)}
+              onContinue={() => {
+                setMirrorDialogOpen(true);
+                void fetchMirrorStatus();
+              }}
+              onReplace={() => void replaceMirror()}
+              onDisconnect={() => void disconnectMirror()}
+            />
+          )}
+          {(!singleChannel || activeProvider === 'baileys') && (
+            <MirrorChannelsManager singleChannel={singleChannel} />
+          )}
         </TabsContent>
       </Tabs>
 
@@ -1179,7 +1198,7 @@ function SimplifiedBaileysMirrorPanel({
                 Conexão rápida por QR Code
               </p>
               <p className="text-muted-foreground">
-                As mensagens de texto aparecem no DOMINA e podem ser respondidas
+                As mensagens e os arquivos aparecem no DOMINA. Você pode responder
                 pelo CRM ou pelo celular. A conexão usa uma integração não
                 oficial do WhatsApp Web.
               </p>

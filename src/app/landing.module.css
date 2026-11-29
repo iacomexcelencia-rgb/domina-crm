@@ -4,7 +4,8 @@
   --landing-blue: #2864f0;
   --landing-blue-dark: #174bd0;
   --landing-gold: #c99a32;
-  --landing-ice: #f5f7fb;
+  --landing-ice: #eef3fc;
+  --landing-glass: linear-gradient(150deg, rgb(255 255 255 / 88%), rgb(245 250 255 / 67%));
   --landing-line: #dbe2ee;
   --landing-text: #16213b;
   --landing-muted: #5c6880;
@@ -26,7 +27,7 @@
   top: 0;
   height: 72px;
   border-bottom: 1px solid rgba(219, 226, 238, 0.85);
-  background: rgba(255, 255, 255, 0.94);
+  background: linear-gradient(150deg, rgb(252 254 255 / 92%), rgb(238 245 255 / 83%));
   backdrop-filter: blur(14px);
 }
 
@@ -101,7 +102,7 @@
   justify-content: center;
   gap: 9px;
   border-radius: 6px;
-  background: var(--landing-blue);
+  background: linear-gradient(160deg, #3164d6, #224eaf);
   color: #ffffff;
   font-size: 14px;
   font-weight: 700;
@@ -139,7 +140,7 @@
   position: relative;
   min-height: 690px;
   border-bottom: 1px solid var(--landing-line);
-  background: var(--landing-ice);
+  background: radial-gradient(ellipse at 74% 25%, #dae7ff, transparent 60%), var(--landing-ice);
 }
 
 .hero::before {
@@ -296,7 +297,7 @@
   grid-template-columns: 58px 1fr;
   border: 1px solid #cdd6e5;
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--landing-glass);
   box-shadow: 0 34px 80px -45px rgba(9, 20, 49, 0.6);
 }
 
@@ -799,7 +800,7 @@
 
 .valueFlowSection {
   border-bottom: 1px solid var(--landing-line);
-  background: #ffffff;
+  background: linear-gradient(120deg, #f9fbff, #edf4fc);
 }
 
 .valueFlow {
@@ -966,7 +967,7 @@
 }
 
 .problemBand {
-  background: #ffffff;
+  background: linear-gradient(160deg, #fff, #f1f6fd);
 }
 
 .sectionInner {
@@ -1034,7 +1035,7 @@
 }
 
 .capabilities {
-  background: var(--landing-ice);
+  background: linear-gradient(125deg, #e5eefb, #eff6fa);
 }
 
 .capabilityList {
@@ -1311,7 +1312,7 @@
 }
 
 .stepsSection {
-  background: #ffffff;
+  background: linear-gradient(145deg, #fff, #eff6fb);
 }
 
 .stepsGrid {
@@ -1365,7 +1366,7 @@
 }
 
 .pricingSection {
-  background: var(--landing-ice);
+  background: linear-gradient(125deg, #e4edfc, #eff5fb 75%, #e5f2f3);
 }
 
 .pricingHeader {
@@ -1404,7 +1405,7 @@
   padding: 34px;
   border: 1px solid #cfd8e8;
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--landing-glass);
   box-shadow: 0 28px 70px -52px rgba(9, 20, 49, 0.7);
   flex-direction: column;
 }
@@ -1591,7 +1592,7 @@
 }
 
 .faqSection {
-  background: #ffffff;
+  background: linear-gradient(145deg, #f6faff, #fff);
 }
 
 .faqLayout {

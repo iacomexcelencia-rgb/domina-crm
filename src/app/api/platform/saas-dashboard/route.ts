@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { toErrorResponse } from '@/lib/auth/account';
 import { requirePlatformAdmin } from '@/lib/auth/platform-admin';
+import { isMissingManagedContractsTable } from '@/lib/billing/managed-contract';
 import {
   buildSaasDashboard,
   type SaasDashboardPeriod,
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
       conversationsResult,
       presenceResult,
       whatsappResult,
+      contractsResult,
     ] = await Promise.all([
       optionalRows(
         'accounts',
@@ -111,7 +113,14 @@ export async function GET(request: Request) {
           .select('account_id, status, connected_at, updated_at')
           .limit(10_000)
       ),
+      admin.from('managed_service_contracts').select('account_id, monthly_fee_cents').limit(10_000),
     ]);
+    if (contractsResult.error && !isMissingManagedContractsTable(contractsResult.error)) {
+      throw contractsResult.error;
+    }
+    const managedFees = new Map(
+      (contractsResult.data ?? []).map((contract) => [contract.account_id, contract.monthly_fee_cents])
+    );
 
     if (accountsResult.warning) {
       return NextResponse.json(
@@ -132,7 +141,10 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       dashboard: buildSaasDashboard({
-        accounts: accountsResult.data,
+        accounts: accountsResult.data.map((account) => ({
+          ...account,
+          managed_monthly_fee_cents: managedFees.get(account.id),
+        })),
         billingOrders: ordersResult.data,
         billingEvents: eventsResult.data,
         contacts: contactsResult.data,

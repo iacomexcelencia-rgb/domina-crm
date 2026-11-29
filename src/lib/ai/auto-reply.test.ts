@@ -31,6 +31,9 @@ vi.mock('@/lib/product-access/runtime', () => ({
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
     from: (table: string) => {
+      if (table === 'managed_service_contracts') {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { account_id: 'moving' }, error: null }) }) }) };
+      }
       if (table === 'automations') {
         // .select().eq().eq().in().limit() → active auto-responders
         const chain = {
@@ -107,6 +110,13 @@ beforeEach(() => {
 });
 
 describe('dispatchInboundToAiReply — eligibility gates', () => {
+  it('queues a managed reply on the original Mirror receipt and bypasses the Meta sender', async () => {
+    await dispatchInboundToAiReply({ ...ARGS, mirrorReceipt: { id: 'event', workerId: 'worker' } });
+    expect(h.state.rpcCalls).toEqual([{ name: 'finish_managed_mirror_reply', args: {
+      p_event: 'event', p_worker: 'worker', p_conversation: 'conv-1', p_body: 'Hello!',
+    } }]);
+    expect(h.engineSendText).not.toHaveBeenCalled();
+  });
   it('does not auto-reply while the company rollout is disabled', async () => {
     h.state.featureEnabled = false;
 

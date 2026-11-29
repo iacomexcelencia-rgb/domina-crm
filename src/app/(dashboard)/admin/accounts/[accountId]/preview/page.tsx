@@ -376,7 +376,7 @@ export default async function PlatformAccountPreviewPage({
         </div>
       </div>
 
-      <header className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-[linear-gradient(120deg,var(--card),color-mix(in_oklch,var(--primary)_5%,var(--card)))] nova:p-5 nova:shadow-[var(--nova-shadow-sm)] space-y-4">
+      <header className="nova:rounded-2xl nova:border nova:border-border/70 glass-panel nova:p-5 nova:shadow-[var(--nova-shadow-sm)] space-y-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-primary text-xs font-semibold tracking-[0.15em] uppercase">

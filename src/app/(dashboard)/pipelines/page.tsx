@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { Suspense, useState, useEffect, useRef, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import type { Pipeline, PipelineStage, Deal, Contact, Tag } from '@/types';
 import { PipelineBoard } from '@/components/pipelines/pipeline-board';
+import glass from '@/components/pipelines/pipeline-glass.module.css';
 import { PipelineSettings } from '@/components/pipelines/pipeline-settings';
+import { Lead360Dialog } from '@/components/contacts/contact-detail-view';
 import { DealForm } from '@/components/pipelines/deal-form';
 import { PipelineAnalytics } from '@/components/pipelines/pipeline-analytics';
 import { OutcomeCriteriaManager } from '@/components/pipelines/outcome-criteria-manager';
@@ -40,6 +43,7 @@ import { useAuth } from '@/hooks/use-auth';
 import { GatedButton } from '@/components/ui/gated-button';
 import { fetchPagedRows } from '@/lib/supabase/fetch-paged';
 import { extractDealFinancial } from '@/lib/deals/financials';
+import { UUID } from '@/lib/auth/company-context';
 
 // Pipeline creation is admin-class (settings-tier write under
 // the new RLS); deal creation is operational and only requires
@@ -78,6 +82,20 @@ function localizeStageName<T extends { name: string }>(item: T): T {
 }
 
 export default function PipelinesPage() {
+  return (
+    <Suspense fallback={<p role="status" className="text-muted-foreground py-8">Carregando funis…</p>}>
+      <PipelinesWorkspace />
+    </Suspense>
+  );
+}
+
+function PipelinesWorkspace() {
+  const searchParams = useSearchParams();
+  const pipelineParam = searchParams.get('pipeline');
+  const dealParam = searchParams.get('deal');
+  const linkedPipelineId = pipelineParam && UUID.test(pipelineParam) ? pipelineParam : null;
+  const linkedDealId = dealParam && UUID.test(dealParam) ? dealParam : null;
+  const autoOpenedDeal = useRef<string | null>(null);
   const supabase = createClient();
   const canEditSettings = useCan('edit-settings');
   const canCreateDeals = useCan('send-messages');
@@ -88,6 +106,9 @@ export default function PipelinesPage() {
   const [stages, setStages] = useState<PipelineStage[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
+  const [loadedPipelineId, setLoadedPipelineId] = useState('');
 
   // Dialog / sheet state
   const [newPipelineOpen, setNewPipelineOpen] = useState(false);
@@ -100,7 +121,8 @@ export default function PipelinesPage() {
   // Deal form state is lifted here so both the top-bar "Add Deal" and
   // the per-column "+" trigger the same Sheet.
   const [dealFormOpen, setDealFormOpen] = useState(false);
-  const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
+  const [focusedDealId, setFocusedDealId] = useState<string | null>(null);
+  const focusedDeal = deals.find((d) => d.id === focusedDealId);
   const [defaultStageId, setDefaultStageId] = useState<string>('');
 
   // Guard against double-seeding (React StrictMode double-effect in dev).
@@ -113,18 +135,23 @@ export default function PipelinesPage() {
       .order('created_at');
     if (error) {
       console.error('Falha ao carregar funis:', error.message);
-      return [];
+      // A failed read is not an empty account. Never seed a new funnel on error.
+      throw new Error(
+        'Não foi possível carregar os funis. Seus dados não foram alterados.'
+      );
     }
     return (data ?? []).map(localizePipelineName);
   }, [supabase]);
 
   const loadStages = useCallback(
     async (pipelineId: string) => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('pipeline_stages')
         .select('*')
         .eq('pipeline_id', pipelineId)
         .order('position');
+      if (error)
+        throw new Error('Não foi possível carregar as etapas do funil.');
       return (data ?? []).map(localizeStageName);
     },
     [supabase]
@@ -210,32 +237,56 @@ export default function PipelinesPage() {
 
   // Initial load + seed-if-empty
   useEffect(() => {
+    if (!accountId) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
-      let list = await loadPipelines();
+      setLoadError(null);
+      try {
+        let list = await loadPipelines();
 
-      if (list.length === 0 && !seedAttempted.current) {
-        seedAttempted.current = true;
-        const seeded = await seedDefaultPipeline();
-        if (seeded) list = await loadPipelines();
-      }
+        if (list.length === 0 && canEditSettings && !linkedDealId && !seedAttempted.current) {
+          seedAttempted.current = true;
+          const seeded = await seedDefaultPipeline();
+          if (seeded) list = await loadPipelines();
+        }
 
-      if (cancelled) return;
-      setPipelines(list);
-      if (list.length > 0) {
-        setSelectedPipelineId((prev) =>
-          prev && list.some((p) => p.id === prev) ? prev : list[0].id
-        );
-      } else {
-        setSelectedPipelineId('');
+        if (cancelled) return;
+        setPipelines(list);
+        if (list.length > 0) {
+          setSelectedPipelineId((prev) => {
+            if (linkedPipelineId && list.some((p) => p.id === linkedPipelineId)) return linkedPipelineId;
+            return prev && list.some((p) => p.id === prev) ? prev : list[0].id;
+          });
+          if (linkedDealId && linkedPipelineId && !list.some((p) => p.id === linkedPipelineId)) {
+            toast.error('O funil desta oportunidade não está disponível nesta empresa.');
+          }
+        } else {
+          setSelectedPipelineId('');
+        }
+      } catch (error) {
+        if (!cancelled)
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível carregar os funis.'
+          );
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadPipelines, seedDefaultPipeline]);
+  }, [
+    accountId,
+    canEditSettings,
+    loadPipelines,
+    seedDefaultPipeline,
+    reloadAttempt,
+    linkedDealId,
+    linkedPipelineId,
+  ]);
 
   // Load stages + deals whenever selected pipeline changes.
   // Clearing on no-selection is a legitimate sync with URL/prop
@@ -250,18 +301,32 @@ export default function PipelinesPage() {
     }
     let cancelled = false;
     (async () => {
-      const [s, d] = await Promise.all([
-        loadStages(selectedPipelineId),
-        loadDeals(selectedPipelineId),
-      ]);
-      if (cancelled) return;
-      setStages(s);
-      setDeals(d);
+      try {
+        const [s, d] = await Promise.all([
+          loadStages(selectedPipelineId),
+          loadDeals(selectedPipelineId),
+        ]);
+        if (cancelled) return;
+        setStages(s);
+        setDeals(d);
+        setLoadedPipelineId(selectedPipelineId);
+        setLoadError(null);
+        if (linkedDealId && selectedPipelineId === linkedPipelineId && autoOpenedDeal.current !== linkedDealId) {
+          autoOpenedDeal.current = linkedDealId;
+          if (d.some((deal) => deal.id === linkedDealId)) setFocusedDealId(linkedDealId);
+          else toast.error('A oportunidade não está mais neste funil. Atualize a fila da Operação 360.');
+        }
+      } catch {
+        if (!cancelled)
+          setLoadError(
+            'Não foi possível carregar os negócios deste funil. Tente novamente; nenhum card foi alterado.'
+          );
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [selectedPipelineId, loadStages, loadDeals]);
+  }, [selectedPipelineId, loadStages, loadDeals, reloadAttempt, linkedDealId, linkedPipelineId]);
 
   const refreshPipelines = useCallback(async () => {
     const list = await loadPipelines();
@@ -282,26 +347,45 @@ export default function PipelinesPage() {
   }, [loadDeals, selectedPipelineId]);
 
   const handleDealMoved = useCallback(
-    async (dealId: string, newStageId: string) => {
-      // Optimistic update — board already animated; just persist.
-      setDeals((prev) =>
-        prev.map((d) => (d.id === dealId ? { ...d, stage_id: newStageId } : d))
-      );
-      const { error } = await supabase
-        .from('deals')
-        .update({ stage_id: newStageId })
-        .eq('id', dealId);
+    async (dealId: string, newStageId: string, note?: string) => {
+      const deal = deals.find((item) => item.id === dealId);
+      if (!canCreateDeals || !accountId || !deal)
+        throw new Error('Negócio indisponível para transferência.');
+      // Only the confirmed manual UI calls this additive RPC. Agents keep
+      // their existing independent transition paths, without this dialog.
+      const { data, error } = await supabase.rpc('move_deal_manually', {
+        p_deal_id: dealId,
+        p_expected_stage_id: deal.stage_id,
+        p_target_stage_id: newStageId,
+        p_note: note?.trim() || null,
+      });
       if (error) {
-        toast.error('Não foi possível mover o negócio');
-        refreshDeals();
+        await refreshDeals();
+        throw new Error(error.message || 'Não foi possível mover o negócio.');
       }
+      if (!data || data.id !== dealId || data.stage_id !== newStageId)
+        throw new Error(
+          'Não foi possível confirmar a transferência. Atualize o funil.'
+        );
+      setDeals((prev) =>
+        prev.map((item) =>
+          item.id === dealId
+            ? {
+                ...item,
+                stage_id: data.stage_id,
+                latest_note_text: data.latest_note_text,
+                latest_note_at: data.latest_note_at,
+              }
+            : item
+        )
+      );
     },
-    [supabase, refreshDeals]
+    [supabase, refreshDeals, deals, canCreateDeals, accountId]
   );
 
   const handleAddDeal = useCallback(
     (stageId?: string) => {
-      setEditingDeal(null);
+      setFocusedDealId(null);
       setDefaultStageId(stageId ?? stages[0]?.id ?? '');
       setDealFormOpen(true);
     },
@@ -309,9 +393,7 @@ export default function PipelinesPage() {
   );
 
   const handleEditDeal = useCallback((deal: Deal) => {
-    setEditingDeal(deal);
-    setDefaultStageId(deal.stage_id);
-    setDealFormOpen(true);
+    setFocusedDealId(deal.id);
   }, []);
 
   async function handleCreatePipeline() {
@@ -366,7 +448,7 @@ export default function PipelinesPage() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
+      <div className={`${glass.workspace} space-y-6`}>
         <div className="flex items-center justify-between">
           <div className="bg-muted h-8 w-48 animate-pulse rounded" />
           <div className="bg-muted h-9 w-28 animate-pulse rounded-lg" />
@@ -384,9 +466,11 @@ export default function PipelinesPage() {
   }
 
   return (
-    <div className="nova:space-y-5 space-y-6">
+    <div className={`${glass.workspace} nova:space-y-5 space-y-6`}>
       {/* Header */}
-      <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-card/65 nova:p-3 nova:shadow-[var(--nova-shadow-sm)] nova:backdrop-blur-xl flex flex-wrap items-center justify-between gap-3">
+      <div
+        className={`${glass.pane} flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3`}
+      >
         <div className="flex items-center gap-3">
           {/* Pipeline selector dropdown */}
           <DropdownMenu>
@@ -469,7 +553,7 @@ export default function PipelinesPage() {
             gateReason="criar negócios"
             disabled={!selectedPipelineId || stages.length === 0}
             onClick={() => handleAddDeal()}
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
+            className={glass.action}
           >
             <Plus className="mr-1 h-4 w-4" />
             Adicionar negócio
@@ -478,7 +562,21 @@ export default function PipelinesPage() {
       </div>
 
       {/* Board */}
-      {pipelines.length === 0 ? (
+      {loadError ? (
+        <div
+          role="alert"
+          className="border-border rounded-xl border p-5 text-sm"
+        >
+          <p>{loadError}</p>
+          <Button
+            variant="outline"
+            className="mt-3"
+            onClick={() => setReloadAttempt((value) => value + 1)}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      ) : pipelines.length === 0 ? (
         <div className="border-border flex flex-col items-center justify-center rounded-xl border border-dashed py-20">
           <GitBranch className="text-muted-foreground h-12 w-12" />
           <h3 className="text-foreground mt-4 text-lg font-medium">
@@ -497,10 +595,15 @@ export default function PipelinesPage() {
             Criar funil
           </GatedButton>
         </div>
+      ) : loadedPipelineId !== selectedPipelineId ? (
+        <p role="status" className="text-muted-foreground py-10 text-sm">
+          Carregando negócios do funil…
+        </p>
       ) : (
         <>
           <PipelineAnalytics stages={stages} deals={deals} />
           <PipelineBoard
+            key={selectedPipelineId}
             stages={stages}
             deals={deals}
             onDealMoved={handleDealMoved}
@@ -569,11 +672,26 @@ export default function PipelinesPage() {
         />
       )}
 
-      {/* Deal Form (Sheet) */}
+      {focusedDeal && (
+        <Lead360Dialog
+          open
+          onOpenChange={(next) => {
+            if (!next) setFocusedDealId(null);
+          }}
+          contactId={focusedDeal.contact_id}
+          initialDeal={{
+            ...focusedDeal,
+            stage: stages.find((s) => s.id === focusedDeal.stage_id),
+          }}
+          initialStages={stages}
+          onUpdated={refreshDeals}
+        />
+      )}
+      {/* Create a new opportunity directly in the selected stage. */}
       <DealForm
         open={dealFormOpen}
         onOpenChange={setDealFormOpen}
-        deal={editingDeal}
+        deal={null}
         pipelineId={selectedPipelineId}
         stages={stages}
         defaultStageId={defaultStageId}

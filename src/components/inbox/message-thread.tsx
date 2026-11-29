@@ -25,7 +25,6 @@ import {
   ArrowLeft,
   RefreshCw,
   PanelRightOpen,
-  PanelRightClose,
 } from 'lucide-react';
 import { format, isToday, isYesterday, differenceInHours } from 'date-fns';
 import { Badge } from '@/components/ui/badge';
@@ -38,6 +37,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { MessageBubble } from './message-bubble';
 import { MessageActions } from './message-actions';
+import { mirrorMessagePresentation } from '@/lib/inbox/mirror-message-presentation';
 import {
   MessageComposer,
   CHAT_MEDIA_BUCKET,
@@ -62,6 +62,7 @@ function renderTemplateBody(body: string, params: string[]): string {
 }
 
 interface MessageThreadProps {
+  designPilot?: boolean;
   conversation: Conversation | null;
   contact: Contact | null;
   messages: Message[];
@@ -156,6 +157,7 @@ const DOODLE_BG_CLASSES =
   "bg-background bg-[url('/inbox-doodle.svg')] bg-repeat";
 
 export function MessageThread({
+  designPilot = false,
   conversation,
   contact,
   messages,
@@ -184,6 +186,8 @@ export function MessageThread({
   // parent's resyncToken); the 700ms spin is just feedback so the click
   // doesn't feel like a no-op. Cleared via the timer ref on unmount.
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isResumingFabi, setIsResumingFabi] = useState(false);
+  const [clearedFabiPause, setClearedFabiPause] = useState<{ id: string; until: string | null; disabled: boolean } | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     return () => {
@@ -201,6 +205,26 @@ export function MessageThread({
       refreshTimerRef.current = null;
     }, 700);
   }, [isRefreshing, onRefresh]);
+  const handleResumeFabi = useCallback(async () => {
+    if (!conversation?.id || isResumingFabi) return;
+    setIsResumingFabi(true);
+    try {
+      const response = await fetch('/api/event-sales/resume-conversation', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversation_id: conversation.id }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error || 'Não foi possível reativar a Fabi.');
+      setClearedFabiPause({ id: conversation.id, until: conversation.ai_paused_until ?? null,
+        disabled: conversation.ai_autoreply_disabled === true });
+      toast.success('Fabi reativada. Ela lerá o contexto antes de responder à próxima mensagem.');
+      onRefresh?.();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Não foi possível reativar a Fabi.');
+    } finally {
+      setIsResumingFabi(false);
+    }
+  }, [conversation, isResumingFabi, onRefresh]);
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
 
   // Profiles are bounded by RLS to rows the current user is allowed to
@@ -830,18 +854,15 @@ export function MessageThread({
       <div
         className={cn(
           'flex flex-1 flex-col items-center justify-center',
-          DOODLE_BG_CLASSES
+          designPilot ? 'domina-message-empty' : DOODLE_BG_CLASSES
         )}
       >
-        <div className="bg-muted nova:ring-8 nova:ring-primary/5 nova:shadow-xl flex h-16 w-16 items-center justify-center rounded-full">
-          <MessageSquare className="text-muted-foreground h-8 w-8" />
+        <div className="inbox-empty-inner">
+          <div className="inbox-empty-mark"><MessageSquare aria-hidden="true" size={30}/></div>
+          <p className="lead-eyebrow mt-8">Área de atendimento</p>
+          <h2 className="mt-2 text-2xl font-semibold tracking-tight">Selecione uma conversa</h2>
+          <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-muted-foreground">Escolha um contato na fila para ler as mensagens, responder ou consultar o Funil 360.</p>
         </div>
-        <h3 className="text-muted-foreground mt-4 text-sm font-medium">
-          Selecione uma conversa
-        </h3>
-        <p className="text-muted-foreground mt-1 text-xs">
-          Escolha uma conversa à esquerda para começar a responder
-        </p>
       </div>
     );
   }
@@ -869,12 +890,12 @@ export function MessageThread({
     <div
       className={cn(
         'nova:bg-background/35 flex min-w-0 flex-1 flex-col',
-        DOODLE_BG_CLASSES
+        designPilot ? 'domina-message-thread' : DOODLE_BG_CLASSES
       )}
     >
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="border-border bg-card nova:border-border/60 nova:bg-card/78 nova:shadow-sm nova:backdrop-blur-xl flex items-center justify-between gap-2 border-b px-3 py-3 sm:px-4">
+      <div className="inbox-thread-header border-border bg-card nova:border-border/60 nova:bg-card/78 nova:shadow-sm nova:backdrop-blur-xl flex items-center justify-between gap-2 border-b px-3 py-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
@@ -883,22 +904,19 @@ export function MessageThread({
               type="button"
               onClick={onBack}
               aria-label="Voltar para conversas"
-              className="text-muted-foreground hover:bg-muted hover:text-foreground flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md lg:hidden"
+              className={cn('text-muted-foreground hover:bg-muted hover:text-foreground flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md', designPilot ? 'md:hidden' : 'lg:hidden')}
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="bg-muted text-foreground flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-sm font-medium">
-            {displayName.charAt(0).toUpperCase()}
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-foreground truncate text-sm font-semibold">
-              {displayName}
-            </h2>
-            <p className="text-muted-foreground truncate text-xs">
-              {contact.phone}
-            </p>
-          </div>
+          <button type="button" aria-haspopup="dialog" aria-label={`Abrir Funil 360 de ${displayName}`}
+            onClick={onToggleContactPanel} className="inbox-contact-identity flex min-w-0 items-center gap-2 rounded-lg text-left">
+            <span className="inbox-portrait flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl font-semibold">
+              {contact.avatar_url ? <img src={contact.avatar_url} alt="" className="size-full object-cover"/> : displayName.charAt(0).toUpperCase()}
+            </span>
+            <span className="min-w-0"><strong className="block truncate text-sm">{displayName}</strong>
+              <span className="block truncate text-xs text-muted-foreground">{contact.phone}</span></span>
+          </button>
           {/* Session timer badge — hidden on the narrowest phones so
               the name + back arrow keep their room. */}
           <Badge
@@ -914,34 +932,8 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Contact-panel toggle — desktop only. The contact sidebar
-              eats a chunk of horizontal width that crowds the thread on
-              smaller laptops; this lets agents reclaim it when they just
-              want to read and reply. Hidden on mobile, where the sidebar
-              never renders as a permanent panel anyway. Issue #258. */}
-          {onToggleContactPanel && (
-            <button
-              type="button"
-              onClick={onToggleContactPanel}
-              aria-label={
-                contactPanelOpen
-                  ? 'Ocultar painel do contato'
-                  : 'Mostrar painel do contato'
-              }
-              aria-pressed={contactPanelOpen}
-              title={contactPanelOpen ? 'Ocultar contato' : 'Mostrar contato'}
-              className={cn(
-                'hover:bg-muted hover:text-foreground hidden h-7 w-7 items-center justify-center rounded-md transition-colors lg:inline-flex',
-                contactPanelOpen ? 'text-primary' : 'text-muted-foreground'
-              )}
-            >
-              {contactPanelOpen ? (
-                <PanelRightClose className="h-4 w-4" />
-              ) : (
-                <PanelRightOpen className="h-4 w-4" />
-              )}
-            </button>
-          )}
+          {onToggleContactPanel && <button type="button" aria-haspopup="dialog" aria-expanded={contactPanelOpen}
+            onClick={onToggleContactPanel} className="inbox-360-trigger"><PanelRightOpen size={15}/> Funil 360</button>}
 
           {/* Manual refresh — forces a refetch of the messages + the
               conversation list (the parent bumps its resyncToken). Useful
@@ -1062,6 +1054,24 @@ export function MessageThread({
         </div>
       </div>
 
+      {(conversation.ai_autoreply_disabled ||
+        (conversation.ai_paused_until && Date.parse(conversation.ai_paused_until) > now)) &&
+        !(clearedFabiPause?.id === conversation.id &&
+          clearedFabiPause.until === (conversation.ai_paused_until ?? null) &&
+          clearedFabiPause.disabled === (conversation.ai_autoreply_disabled === true)) && (
+        <div role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+          {conversation.ai_autoreply_disabled
+            ? 'Fabi desativada nesta conversa até reativação manual.'
+            : `Fabi pausada até ${new Date(conversation.ai_paused_until!).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Fortaleza' })} (horário de Aracaju).`}
+          <span className="block text-xs">{assignedAgentId
+            ? 'Remova a atribuição humana antes de reativar a Fabi.'
+            : 'Sem atendente atribuído. A pausa não confirma que alguém está atendendo; a reativação não envia mensagem imediatamente.'}</span>
+          <button type="button" onClick={() => void handleResumeFabi()} disabled={isResumingFabi || Boolean(assignedAgentId)}
+            className="mt-2 rounded-md border border-amber-500 px-2.5 py-1 text-xs font-medium hover:bg-amber-100 disabled:opacity-50 dark:hover:bg-amber-900">
+            {isResumingFabi ? 'Reativando…' : 'Reativar Fabi agora'}
+          </button>
+        </div>
+      )}
       {/* Messages Area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
         {loading ? (
@@ -1090,6 +1100,9 @@ export function MessageThread({
                 {/* Messages */}
                 <div className="space-y-2">
                   {group.messages.map((msg) => {
+                    if (mirrorMessagePresentation(msg).kind === 'technical') {
+                      return <MessageBubble key={msg.id} message={msg} />;
+                    }
                     const parent = msg.reply_to_message_id
                       ? messagesById.get(msg.reply_to_message_id)
                       : null;

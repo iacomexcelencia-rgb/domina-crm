@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import { hasManagedScheduling } from '@/lib/product-access/capabilities';
 import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
 import { MessageTemplate } from '@/types';
@@ -13,6 +14,8 @@ import { Step4ScheduleSend } from '@/components/broadcasts/step4-schedule-send';
 import { useBroadcastSending } from '@/hooks/use-broadcast-sending';
 import { Check, Loader2 } from 'lucide-react';
 import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
+import { ScheduledMessagesPanel } from '@/components/broadcasts/scheduled-messages-panel';
+
 
 const steps = [
   { label: 'Modelo', key: 'template' },
@@ -23,8 +26,8 @@ const steps = [
 
 export default function NewBroadcastPage() {
   const router = useRouter();
-  const { accountId, hasAdvancedFeature, profileLoading } = useAuth();
-  const hasAccess = hasAdvancedFeature('broadcasts');
+  const { accountId, capabilities, hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('broadcasts') || hasManagedScheduling(accountId, capabilities);
   const { createAndSendBroadcast, isProcessing, progress } =
     useBroadcastSending();
 
@@ -140,6 +143,10 @@ export default function NewBroadcastPage() {
 
   if (!hasAccess) {
     return <PreviewModuleComingSoon moduleKey="broadcasts" />;
+  }
+
+  if (hasManagedScheduling(accountId, capabilities)) {
+    return <div className="mx-auto max-w-5xl"><ScheduledMessagesPanel /></div>;
   }
 
   return (

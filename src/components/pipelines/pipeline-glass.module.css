@@ -1,0 +1,62 @@
+.workspace {
+  --canvas: #eaf0f9;
+  --light-blue: rgb(95 139 222 / 18%);
+  --light-teal: rgb(78 160 171 / 10%);
+  --pane: rgb(248 251 255 / 56%);
+  --deal: rgb(255 255 255 / 83%);
+  --edge: rgb(102 129 169 / 28%);
+  --reflection: rgb(255 255 255 / 62%);
+  --lift: rgb(23 46 84 / 10%);
+  min-width: 0;
+  padding: clamp(0.75rem, 1.4vw, 1.5rem);
+  border: 1px solid var(--edge);
+  border-radius: 1.25rem;
+  background:
+    linear-gradient(126deg, transparent 12%, var(--light-blue) 42%, transparent 69%),
+    radial-gradient(ellipse at 100% 90%, var(--light-teal), transparent 50%),
+    var(--canvas);
+}
+
+:global(html[data-mode='dark']) .workspace {
+  --canvas: #101c33;
+  --light-blue: rgb(65 110 208 / 26%);
+  --light-teal: rgb(57 135 151 / 15%);
+  --pane: rgb(40 61 95 / 53%);
+  --deal: rgb(50 70 101 / 82%);
+  --edge: rgb(169 191 226 / 24%);
+  --reflection: rgb(218 232 255 / 13%);
+  --lift: rgb(4 13 30 / 24%);
+}
+
+.pane,
+.workspace :global(.domina-pipeline-metrics) > :is(section, details) {
+  background-color: var(--pane);
+  border-color: var(--edge);
+  box-shadow: inset 0 1px var(--reflection), 0 4px 16px -10px var(--lift);
+  backdrop-filter: blur(12px);
+}
+
+.deal {
+  background-color: var(--deal);
+  background-image: linear-gradient(155deg, var(--reflection), transparent 42%);
+  border-color: var(--edge);
+  box-shadow: inset 0 1px var(--reflection), 0 2px 6px var(--lift);
+}
+
+.deal:hover,
+.deal:focus-visible,
+.dragging {
+  border-color: color-mix(in srgb, var(--foreground) 35%, var(--edge));
+  box-shadow: inset 0 1px var(--reflection), 0 4px 12px var(--lift);
+}
+
+.action:enabled {
+  color: white;
+  background: linear-gradient(180deg, #3164d6, #244fb4);
+  border-color: rgb(184 207 255 / 42%);
+  box-shadow: inset 0 1px rgb(255 255 255 / 20%), 0 3px 12px rgb(37 88 197 / 21%);
+}
+
+.action:enabled:hover {
+  background: #2858c4;
+}

@@ -34,11 +34,15 @@ const MASKED_KEY = '••••••••••••••••';
 const PROVIDER_LABEL: Record<AiProvider, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic (Claude)',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
 };
 
 const KEY_PLACEHOLDER: Record<AiProvider, string> = {
   openai: 'sk-...',
   anthropic: 'sk-ant-...',
+  groq: 'gsk_...',
+  openrouter: 'sk-or-v1-...',
 };
 
 export function AiConfig() {
@@ -94,6 +98,8 @@ export function AiConfig() {
         setHasStoredEmbeddingsKey(Boolean(data.has_embeddings_key));
         setEmbeddingsKey(data.has_embeddings_key ? MASKED_KEY : '');
         setEmbeddingsKeyEdited(false);
+      } else {
+        setSystemPrompt(data.suggested_system_prompt ?? '');
       }
     } catch {
       toast.error('Não foi possível carregar a configuração de IA');
@@ -111,10 +117,14 @@ export function AiConfig() {
   // Swap the model default when the provider changes, unless the user
   // typed a custom model.
   const handleProviderChange = (next: AiProvider) => {
+    if (next === provider) return;
     setProvider(next);
+    // A stored key belongs to its original provider, never reuse it for
+    // another endpoint or leave a misleading masked placeholder behind.
+    setApiKey('');
+    setKeyEdited(true);
     const isDefaultModel =
-      model === AI_PROVIDER_DEFAULT_MODEL.openai ||
-      model === AI_PROVIDER_DEFAULT_MODEL.anthropic ||
+      Object.values(AI_PROVIDER_DEFAULT_MODEL).includes(model) ||
       model.trim() === '';
     if (isDefaultModel) setModel(AI_PROVIDER_DEFAULT_MODEL[next]);
   };
@@ -226,7 +236,7 @@ export function AiConfig() {
     <div>
       <SettingsPanelHead
         title="Configuração do agente"
-        description="Use sua própria chave OpenAI ou Anthropic. O DOMINA CRM chama o provedor diretamente com sua chave, sem custo por assento de IA, e seus dados continuam seus. Isso alimenta respostas sugeridas na caixa de entrada, o bot de resposta automática e o simulador."
+        description="Use sua própria chave OpenAI, Anthropic, Groq ou OpenRouter. A configuração pertence apenas à sua conta e alimenta respostas sugeridas, o agente e o simulador. O custo e os limites dependem do provedor e modelo escolhidos."
       />
 
       {!canEdit && (
@@ -263,6 +273,8 @@ export function AiConfig() {
                     <SelectItem value="anthropic">
                       {PROVIDER_LABEL.anthropic}
                     </SelectItem>
+                    <SelectItem value="groq">{PROVIDER_LABEL.groq}</SelectItem>
+                    <SelectItem value="openrouter">{PROVIDER_LABEL.openrouter}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

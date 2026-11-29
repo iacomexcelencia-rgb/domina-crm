@@ -168,3 +168,18 @@ export function hasAccountFeature(
 ): boolean {
   return capabilities?.features[feature] === true;
 }
+
+export function hasManagedScheduling(accountId: string | null, capabilities: AccountCapabilities | null) {
+  return accountId === '871ea986-9d9b-4d7b-a0f8-da44687a1de3' ||
+    (capabilities?.accountId === accountId && capabilities?.limits.managed_scheduling === true);
+}
+
+export function createManagedMirrorCapabilities(accountId: string): AccountCapabilities {
+  const capabilities = createBaseCapabilities(accountId);
+  capabilities.product = 'advanced';
+  capabilities.products.advanced = true;
+  capabilities.features.agents = true;
+  capabilities.limits.managed_scheduling = true;
+  capabilities.limits.mirror_only = true;
+  return capabilities;
+}

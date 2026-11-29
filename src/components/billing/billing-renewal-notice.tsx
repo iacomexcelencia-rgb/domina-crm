@@ -16,7 +16,7 @@ export function BillingRenewalNotice() {
   const pathname = usePathname();
   const { account } = useAuth();
 
-  if (!account || account.billing_status !== 'active') return null;
+  if (!account?.self_service_billing || account.billing_status !== 'active') return null;
 
   const window = getRenewalWindow(account.subscription_ends_at);
   if (!window) return null;

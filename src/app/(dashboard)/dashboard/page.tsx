@@ -34,13 +34,12 @@ import { ConversationsChart } from '@/components/dashboard/conversations-chart';
 import { PipelineDonut } from '@/components/dashboard/pipeline-donut';
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart';
 import { ActivityFeed } from '@/components/dashboard/activity-feed';
-import { UpcomingAppointments } from '@/components/dashboard/upcoming-appointments';
-import { BirthdayReminders } from '@/components/dashboard/birthday-reminders';
+import { UpcomingReminders } from '@/components/dashboard/upcoming-reminders';
 
 type RangeDays = 7 | 30 | 90;
 
 export default function DashboardPage() {
-  const { defaultCurrency, canEditSettings } = useAuth();
+  const { defaultCurrency, canEditSettings, accountId, user } = useAuth();
   const [metrics, setMetrics] = useState<MetricsBundle | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
 
@@ -128,7 +127,7 @@ export default function DashboardPage() {
   return (
     <div className="dashboard-page nova:space-y-6 space-y-5">
       {/* Header */}
-      <div className="dashboard-hero nova:rounded-3xl nova:border nova:border-white/10 nova:bg-[linear-gradient(125deg,oklch(0.16_0.065_263),oklch(0.23_0.11_264))] nova:px-6 nova:py-7 nova:text-white nova:shadow-[0_28px_80px_-46px_oklch(0.08_0.06_263/0.9)] sm:nova:px-8 relative overflow-hidden">
+      <div className="dashboard-hero nova:rounded-3xl nova:border nova:border-white/10 glass-feature nova:px-6 nova:py-7 nova:text-white nova:shadow-[0_28px_80px_-46px_oklch(0.08_0.06_263/0.9)] sm:nova:px-8 relative overflow-hidden">
         <div className="nova:block pointer-events-none absolute -top-20 -right-16 hidden size-60 rounded-full border border-white/10 shadow-[0_0_80px_oklch(0.62_0.22_264/0.2)]" />
         <div className="nova:block pointer-events-none absolute right-28 -bottom-24 hidden size-48 rounded-full border border-[oklch(0.78_0.14_82/0.2)]" />
         <p className="nova:block mb-2 hidden text-[11px] font-semibold tracking-[0.18em] text-[oklch(0.82_0.12_82)] uppercase">
@@ -213,9 +212,7 @@ export default function DashboardPage() {
       {/* Quick actions */}
       <QuickActions />
 
-      <BirthdayReminders />
-
-      <UpcomingAppointments />
+      <UpcomingReminders key={`${accountId ?? "loading"}-${user?.id ?? "loading"}`} />
 
       {/* Charts row */}
       {/* items-stretch (the grid default) stretches the two columns to

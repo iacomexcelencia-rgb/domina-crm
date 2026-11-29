@@ -42,6 +42,7 @@ export async function GET(
       mimeType: message.media_mime_type,
       filename: message.media_filename,
       download: url.searchParams.get('download') === '1',
+      range: request.headers.get('range'),
     });
   } catch (error) {
     return toErrorResponse(error);

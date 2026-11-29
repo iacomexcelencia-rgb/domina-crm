@@ -9,11 +9,8 @@ RUN npm ci --omit=dev
 
 COPY tsconfig.json ./
 COPY workers ./workers
-COPY src/lib/whatsapp/baileys-identity.ts ./src/lib/whatsapp/baileys-identity.ts
-COPY src/lib/whatsapp/baileys-contact-names.ts ./src/lib/whatsapp/baileys-contact-names.ts
-COPY src/lib/whatsapp/mirror-reconnect-policy.ts ./src/lib/whatsapp/mirror-reconnect-policy.ts
-COPY src/lib/whatsapp/mirror-recipient.ts ./src/lib/whatsapp/mirror-recipient.ts
-COPY src/lib/whatsapp/group-safety.ts ./src/lib/whatsapp/group-safety.ts
-COPY src/lib/whatsapp/mirror-outbound-content.ts ./src/lib/whatsapp/mirror-outbound-content.ts
+COPY src ./src
+
+RUN MIRROR_BOOT_CHECK=1 npm run mirror:start
 
 CMD ["npm", "run", "mirror:start"]

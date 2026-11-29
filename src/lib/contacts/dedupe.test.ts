@@ -67,6 +67,13 @@ describe("dedupeByPhone", () => {
 });
 
 describe("findExistingContact", () => {
+  it('does not mistake a temporary database failure for a missing contact in durable intake', async () => {
+    const failure={code:'57014'};
+    const builder={select:()=>builder,eq:()=>builder,like:async()=>({data:null,error:failure})};
+    const db={from:()=>builder} as unknown as SupabaseClient;
+    await expect(findExistingContact(db,'account','5599999999999',{throwOnError:true})).rejects.toEqual(failure);
+    await expect(findExistingContact(db,'account','5599999999999')).resolves.toBeNull();
+  });
   // Minimal SupabaseClient stub: resolves the .from().select().eq().like()
   // chain to a fixed candidate set.
   function stubDb(rows: Array<{ id: string; phone: string }>): SupabaseClient {

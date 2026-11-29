@@ -10,6 +10,7 @@ import type { AccountRole } from '@/lib/auth/roles';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import {
   createLegacyPlatformAdminCapabilities,
+  createManagedMirrorCapabilities,
   isMissingCapabilitiesSchemaError,
   resolveAccountCapabilities,
   type AccountCapabilities,
@@ -47,22 +48,17 @@ export async function loadAccountCapabilities(
       .eq('account_id', accountId),
   ]);
 
-  if (productsResult.error) {
-    if (isMissingCapabilitiesSchemaError(productsResult.error)) {
-      throw new CapabilitiesSchemaUnavailableError();
-    }
+  // A missing legacy table must not mask a permission/network error in the
+  // other query. Compatibility is allowed only for recognized missing schema.
+  const errors = [productsResult.error, featuresResult.error].filter(Boolean);
+  const unexpectedError = errors.find(
+    (error) => !isMissingCapabilitiesSchemaError(error)
+  );
+  if (unexpectedError)
     throw new Error(
-      `Could not load account product entitlements: ${productsResult.error.message}`
+      `Could not load account capabilities: ${unexpectedError.message}`
     );
-  }
-  if (featuresResult.error) {
-    if (isMissingCapabilitiesSchemaError(featuresResult.error)) {
-      throw new CapabilitiesSchemaUnavailableError();
-    }
-    throw new Error(
-      `Could not load account feature rollouts: ${featuresResult.error.message}`
-    );
-  }
+  if (errors.length) throw new CapabilitiesSchemaUnavailableError();
 
   return resolveAccountCapabilities({
     accountId,
@@ -90,7 +86,13 @@ export async function loadCallerAccountCapabilities(
       .eq('is_active', true)
       .maybeSingle();
     if (adminError) throw adminError;
-    if (!data) return resolveAccountCapabilities({ accountId: context.accountId });
+    if (!data) {
+      const { data: managed, error } = await context.supabase.from('managed_service_contracts')
+        .select('account_id').eq('account_id', context.accountId).maybeSingle();
+      if (error && !['PGRST205', '42P01'].includes(error.code)) throw error;
+      if (!managed) return resolveAccountCapabilities({ accountId: context.accountId });
+      return createManagedMirrorCapabilities(context.accountId);
+    }
     return createLegacyPlatformAdminCapabilities(context.accountId);
   }
 }

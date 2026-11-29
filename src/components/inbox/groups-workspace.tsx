@@ -1,4 +1,5 @@
 'use client';
+import { chatMediaViewUrl } from '@/lib/storage/chat-media';
 
 import Image from 'next/image';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -532,11 +533,12 @@ function GroupMessageBubble({
   onLink: () => void;
 }) {
   const outgoing = message.sender_type === 'agent';
-  const mediaUrl = message.media_storage_path
+  const groupMediaPath = message.media_storage_path
     ? `/api/whatsapp/groups/media/${message.id}`
-    : message.media_url || '';
-  const downloadUrl = message.media_storage_path
-    ? `${mediaUrl}?download=1`
+    : null;
+  const mediaUrl = chatMediaViewUrl(groupMediaPath ?? message.media_url);
+  const downloadUrl = groupMediaPath
+    ? chatMediaViewUrl(`${groupMediaPath}?download=1`)
     : mediaUrl;
   const canLink =
     message.content_type === 'document' || message.content_type === 'audio';
@@ -724,7 +726,7 @@ function DocumentLinkDialog({
   };
 
   return (
-    <div className="bg-background/70 fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+    <div className="glass-scrim fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
       <div
         role="dialog"
         aria-modal="true"

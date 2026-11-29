@@ -297,13 +297,16 @@ export function SaasCommandCenter() {
             <MetricCard
               label="MRR contratado"
               value={formatMoney(dashboard.metrics.mrrCents)}
-              detail="Somente assinaturas mensais ativas"
+              detail={dashboard.metrics.managedActiveAccounts
+                ? `${formatMoney(dashboard.metrics.managedMrrCents)} da Operação 360 · ${dashboard.metrics.managedActiveAccounts} empresa(s)`
+                : 'Contratos mensais ativos'}
               icon={CircleDollarSign}
               tone="green"
             />
             <MetricCard
               label="Receita confirmada"
               value={formatMoney(dashboard.metrics.revenueCents)}
+              detail="Pagamentos registrados no CRM"
               icon={Banknote}
               trend={dashboard.metrics.revenueChangePercent}
               tone="blue"

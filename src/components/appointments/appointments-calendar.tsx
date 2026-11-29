@@ -446,12 +446,25 @@ export function AppointmentsCalendar() {
   const [selectedAppointment, setSelectedAppointment] =
     useState<CalendarAppointment | null>(null);
   const appointmentQueryHandled = useRef(false);
+  const appointmentsRequest = useRef(0);
+
+  useEffect(() => {
+    const value = new URLSearchParams(window.location.search).get('date');
+    if (!value) return;
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return;
+    // The requested appointment may be outside the calendar's initial month.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setAnchor(date);
+    setSelectedDay(date);
+  }, []);
 
   const range = useMemo(() => getCalendarRange(anchor, view), [anchor, view]);
   const days = useMemo(() => getCalendarDays(anchor, view), [anchor, view]);
 
   const loadAppointments = useCallback(async () => {
     if (!accountId) return;
+    const request = ++appointmentsRequest.current;
     setLoading(true);
     const [appointmentResult, profileResult] = await Promise.all([
       supabase
@@ -468,6 +481,7 @@ export function AppointmentsCalendar() {
         .order('full_name'),
     ]);
 
+    if (request !== appointmentsRequest.current) return;
     if (appointmentResult.error) {
       toast.error('Não foi possível carregar a agenda');
       setLoading(false);
@@ -540,6 +554,7 @@ export function AppointmentsCalendar() {
       ).map((stage) => [stage.id, stage])
     );
 
+    if (request !== appointmentsRequest.current) return;
     setProfiles(profileRows);
     setAppointments(
       rows.map((row) => {
@@ -619,7 +634,6 @@ export function AppointmentsCalendar() {
 
   useEffect(() => {
     if (appointmentQueryHandled.current || appointments.length === 0) return;
-    appointmentQueryHandled.current = true;
     const requestedId = new URLSearchParams(window.location.search).get(
       'appointment'
     );
@@ -628,6 +642,7 @@ export function AppointmentsCalendar() {
       (appointment) => appointment.id === requestedId
     );
     if (requested) {
+      appointmentQueryHandled.current = true;
       setSelectedAppointment(requested);
       setDetailsOpen(true);
     }
@@ -727,7 +742,7 @@ export function AppointmentsCalendar() {
   return (
     <TooltipProvider delay={250}>
       <div className="space-y-5">
-        <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-[linear-gradient(120deg,var(--card),color-mix(in_oklch,var(--primary)_5%,var(--card)))] nova:p-5 nova:shadow-[var(--nova-shadow-sm)] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="nova:rounded-2xl nova:border nova:border-border/70 glass-panel nova:p-5 nova:shadow-[var(--nova-shadow-sm)] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-foreground text-2xl font-bold">Agenda</h1>
             <p className="text-muted-foreground mt-1 text-sm">
@@ -933,21 +948,27 @@ export function AppointmentsCalendar() {
                   {days.map((day) => {
                     const items = appointmentsByDay.get(dayKey(day)) ?? [];
                     return (
-                      <button
+                      <div
                         key={day.toISOString()}
-                        type="button"
-                        onClick={() => canEdit && openCreate(day)}
                         className={cn(
-                          'border-border hover:bg-muted/25 min-h-32 border-r border-b p-2 text-left align-top transition',
+                          'border-border relative min-h-32 border-r border-b p-2 text-left',
                           view === 'week' && 'min-h-[520px]',
                           !isSameMonth(day, anchor) &&
                             view === 'month' &&
                             'bg-muted/20'
                         )}
                       >
+                        {canEdit && (
+                          <button
+                            type="button"
+                            aria-label={`Novo agendamento em ${format(day, 'dd/MM/yyyy')}`}
+                            onClick={() => openCreate(day)}
+                            className="hover:bg-muted/25 focus-visible:ring-primary absolute inset-0 transition focus-visible:ring-2 focus-visible:ring-inset"
+                          />
+                        )}
                         <span
                           className={cn(
-                            'mb-2 flex size-7 items-center justify-center rounded-full text-xs font-medium',
+                            'pointer-events-none relative mb-2 flex size-7 items-center justify-center rounded-full text-xs font-medium',
                             isToday(day) &&
                               'bg-primary text-primary-foreground',
                             !isSameMonth(day, anchor) &&
@@ -958,7 +979,7 @@ export function AppointmentsCalendar() {
                         >
                           {format(day, 'd')}
                         </span>
-                        <span className="block space-y-1">
+                        <div className="pointer-events-none relative space-y-1 [&_button]:pointer-events-auto">
                           {items
                             .slice(0, view === 'week' ? 12 : 3)
                             .map((appointment) => (
@@ -974,8 +995,8 @@ export function AppointmentsCalendar() {
                               agendamentos
                             </span>
                           ) : null}
-                        </span>
-                      </button>
+                        </div>
+                      </div>
                     );
                   })}
                 </div>

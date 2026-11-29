@@ -62,7 +62,7 @@ export async function GET() {
       ctx.supabase
         .from('pipelines')
         .select(
-          'id, name, intake_stage_id, pipeline_stages(id, name, position)'
+          'id, name, intake_stage_id, pipeline_stages!pipeline_stages_pipeline_id_fkey(id, name, position)'
         )
         .eq('account_id', ctx.accountId)
         .eq('is_active', true)

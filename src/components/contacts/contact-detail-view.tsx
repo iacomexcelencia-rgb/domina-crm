@@ -5,26 +5,23 @@ import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
+import type { Contact, Tag, ContactNote, CustomField, Deal, PipelineStage, MessageTemplate } from '@/types';
 import {
   TemplatePicker,
   type TemplateSendValues,
 } from '@/components/inbox/template-picker';
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetDescription,
-} from '@/components/ui/sheet';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import Link from 'next/link';
+import { DealForm } from '@/components/pipelines/deal-form';
+import { LaunchContactDeal } from '@/components/inbox/contact-sidebar';
+import { AiConversationInsight } from '@/components/inbox/ai-conversation-insight';
+import { LeadOverview, chatStatus, dealStatus, leadDate, type LeadThread } from './lead-overview';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import {
   Phone,
   Mail,
@@ -35,7 +32,8 @@ import {
   Plus,
   Trash2,
   Save,
-  X,
+  ArrowUpRight,
+  Layers3,
   DollarSign,
   CalendarPlus,
   LayoutTemplate,
@@ -47,24 +45,39 @@ import { AppointmentDialog } from '@/components/contacts/appointment-dialog';
 import { extractDealFinancial } from '@/lib/deals/financials';
 import { formatBirthday, parseBirthdayInput } from '@/lib/contacts/birthday';
 
-interface ContactDetailViewProps {
+interface Lead360Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   contactId: string | null;
   onUpdated: () => void;
+  initialDeal?: Deal;
+  initialStages?: PipelineStage[];
+  conversationId?: string;
+  disableSend?: boolean;
 }
 
-export function ContactDetailView({
+export function Lead360Dialog(props: Lead360Props) {
+  const { accountId } = useAuth();
+  return props.open ? <Lead360Body key={`${accountId}:${props.contactId}:${props.initialDeal?.id ?? ''}:${props.conversationId ?? ''}`} {...props}/> : null;
+}
+
+function Lead360Body({
   open,
   onOpenChange,
   contactId,
   onUpdated,
-}: ContactDetailViewProps) {
+  initialDeal, initialStages, conversationId, disableSend = false,
+}: Lead360Props) {
   const supabase = createClient();
-  const { accountId, defaultCurrency, canEditSettings } = useAuth();
+  const { accountId, defaultCurrency, canEditSettings, canSendMessages } = useAuth();
 
   const [contact, setContact] = useState<Contact | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(contactId));
+  const [tab, setTab] = useState('overview');
+  const [threads, setThreads] = useState<LeadThread[]>([]);
+  const [threadsFailed, setThreadsFailed] = useState(false);
+  const [dealsFailed, setDealsFailed] = useState(false);
+  const [editor, setEditor] = useState<{deal: Deal; stages: PipelineStage[]} | null>(null);
   const [copiedPhone, setCopiedPhone] = useState(false);
 
   // Send template — lets the business initiate (or re-open) a conversation
@@ -182,11 +195,12 @@ export function ContactDetailView({
   const fetchDeals = useCallback(async () => {
     if (!contactId) return;
     setLoadingDeals(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('deals')
-      .select('*, financial:deal_financials(value, currency), stage:pipeline_stages(*)')
+      .select('*, financial:deal_financials(value, currency), stage:pipeline_stages(*), assignee:profiles!deals_assigned_to_fkey(id,full_name)')
       .eq('contact_id', contactId)
       .order('created_at', { ascending: false });
+    setDealsFailed(Boolean(error));
     setDeals(
       ((data ?? []) as unknown as Deal[]).map((deal) => {
         const financial = extractDealFinancial(deal.financial);
@@ -200,6 +214,28 @@ export function ContactDetailView({
     setLoadingDeals(false);
   }, [contactId, supabase, canEditSettings]);
 
+  const fetchThreads = useCallback(async () => {
+    if (!contactId || !accountId) return;
+    const {data, error} = await supabase.from('conversations')
+      .select('id, status, last_message_text, last_message_at, created_at')
+      .eq('account_id', accountId).eq('contact_id', contactId)
+      .order('last_message_at', {ascending:false, nullsFirst:false}).order('created_at', {ascending:false});
+    setThreadsFailed(Boolean(error));
+    setThreads(data ?? []);
+  }, [supabase, contactId, accountId]);
+
+  async function editDeal(deal: Deal) {
+    if (!canSendMessages) return;
+    let options = initialStages?.filter(s => s.pipeline_id === deal.pipeline_id);
+    if (!options?.length) {
+      const {data, error} = await supabase.from('pipeline_stages').select('*')
+        .eq('pipeline_id', deal.pipeline_id).order('position');
+      if (error || !data?.length) { toast.error('Não foi possível carregar as etapas deste negócio.'); return; }
+      options = data as PipelineStage[];
+    }
+    setEditor({deal: {...deal, contact: contact ?? deal.contact}, stages: options});
+  }
+
   useEffect(() => {
     if (open && contactId) {
       fetchContact();
@@ -207,8 +243,9 @@ export function ContactDetailView({
       fetchNotes();
       fetchCustomFields();
       fetchDeals();
+      fetchThreads();
     }
-  }, [open, contactId, fetchContact, fetchTags, fetchNotes, fetchCustomFields, fetchDeals]);
+  }, [open, contactId, fetchContact, fetchTags, fetchNotes, fetchCustomFields, fetchDeals, fetchThreads]);
 
   async function copyPhone() {
     if (!contact?.phone) return;
@@ -367,7 +404,7 @@ export function ContactDetailView({
     template: MessageTemplate,
     values: TemplateSendValues,
   ) {
-    if (!contactId) return;
+    if (!contactId || !canSendMessages || disableSend) return;
     setSendingTemplate(true);
     try {
       const res = await fetch('/api/whatsapp/send', {
@@ -415,21 +452,29 @@ export function ContactDetailView({
       .slice(0, 2);
   }
 
+  const focusDeal = initialDeal
+    ? deals.find(d => d.id === initialDeal.id) ?? initialDeal
+    : deals.find(d => !d.status || d.status === 'open') ?? deals[0];
+  const focusThread = threads.find(t => t.id === conversationId) ?? threads[0];
+  const tabs = [['overview','Visão geral'], ['deals','Negócios'], ['threads','Conversas'], ['notes','Notas'],
+    ['details','Cadastro'], ['tags','Etiquetas'], ['custom','Campos personalizados']] as const;
   return (
-    <>
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="bg-popover border-border text-popover-foreground sm:max-w-lg w-full p-0"
-      >
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="lead360-dialog flex min-h-0 flex-col overflow-hidden p-0">
         {loading || !contact ? (
-          <div className="flex items-center justify-center h-full">
-            <Loader2 className="size-6 animate-spin text-primary" />
+          <div className="m-auto max-w-md space-y-4 p-6 text-center">
+            <p className="lead-eyebrow">Funil 360</p>
+            <DialogTitle>{loading ? 'Carregando lead…' : initialDeal?.title || 'Contato indisponível'}</DialogTitle>
+            <DialogDescription>{loading ? 'Consultando o cadastro.' : !contactId && initialDeal ? 'Este negócio ainda não tem contato vinculado.' : 'Não foi possível carregar este contato.'}</DialogDescription>
+            {loading ? <Loader2 className="mx-auto size-5 animate-spin"/> : <>
+              {contactId && <Button variant="outline" onClick={fetchContact}>Tentar novamente</Button>}
+              {initialDeal && canSendMessages && <Button onClick={() => editDeal(initialDeal)}>Editar negócio</Button>}
+            </>}
           </div>
         ) : (
-          <div className="flex flex-col h-full">
-            {/* Header */}
-            <SheetHeader className="p-4 border-b border-border/50">
+          <div className="flex min-h-0 flex-1 flex-col">
+            <DialogHeader className="lead-identity">
+              <p className="lead-eyebrow flex items-center gap-2"><Layers3 size={15}/> Funil 360</p>
               <div className="flex items-center gap-3">
                 <Avatar className="size-12 bg-muted border border-border">
                   <AvatarFallback className="bg-primary/10 text-primary text-sm font-medium">
@@ -437,12 +482,10 @@ export function ContactDetailView({
                   </AvatarFallback>
                 </Avatar>
                 <div className="flex-1 min-w-0">
-                  <SheetTitle className="text-popover-foreground truncate">
+                  <DialogTitle className="truncate text-xl font-semibold tracking-tight sm:text-2xl">
                     {contact.name || 'Sem nome'}
-                  </SheetTitle>
-                  <SheetDescription className="text-muted-foreground text-xs mt-0.5">
-                    Detalhes do contato
-                  </SheetDescription>
+                  </DialogTitle>
+                  <DialogDescription className="sr-only">Cadastro, oportunidades e histórico do lead.</DialogDescription>
                   <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-muted-foreground">
                     {contact.phone ? (
                       <button
@@ -490,11 +533,12 @@ export function ContactDetailView({
                   </div>
                 </div>
               </div>
-              <div className="mt-3">
+              {canSendMessages && <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => setAppointmentOpen(true)}><CalendarPlus/> Agendar</Button>
                 <Button
                   size="sm"
                   onClick={() => setTemplatePickerOpen(true)}
-                  disabled={sendingTemplate || !contact.phone}
+                  disabled={disableSend || sendingTemplate || !contact.phone}
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
                   {sendingTemplate ? (
@@ -502,49 +546,36 @@ export function ContactDetailView({
                   ) : (
                     <LayoutTemplate className="size-4" />
                   )}
-                  {contact.phone ? 'Enviar modelo' : 'Adicione um telefone para enviar'}
+                  Enviar modelo
                 </Button>
-              </div>
-            </SheetHeader>
+              </div>}
+            </DialogHeader>
 
             {/* Tabs */}
-            <Tabs defaultValue="details" className="flex-1 flex flex-col min-h-0">
-              <TabsList className="bg-muted/50 border-b border-border mx-4 mt-3">
-                <TabsTrigger
-                  value="details"
-                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
-                >
-                  Dados
-                </TabsTrigger>
-                <TabsTrigger
-                  value="tags"
-                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
-                >
-                  Etiquetas
-                </TabsTrigger>
-                <TabsTrigger
-                  value="notes"
-                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
-                >
-                  Notas
-                </TabsTrigger>
-                <TabsTrigger
-                  value="custom"
-                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
-                >
-                  Campos
-                </TabsTrigger>
-                <TabsTrigger
-                  value="deals"
-                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
-                >
-                  Negócios
-                </TabsTrigger>
-              </TabsList>
+            <Tabs value={tab} onValueChange={v => setTab(String(v))} className="flex min-h-0 flex-1 flex-col gap-0">
+              <div className="lead-tab-rail"><TabsList aria-label="Seções do Funil 360" className="lead-tabs">
+                {tabs.map(([value,label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}
+              </TabsList></div>
+              <TabsContent value="overview" className="lead-panel overflow-y-auto">
+                <LeadOverview contact={contact} deal={focusDeal} note={notes[0]} thread={threads[0]}
+                  tags={allTags.filter(t => contactTagIds.includes(t.id))} onTab={setTab} onEdit={editDeal}
+                  canEdit={canSendMessages} showValue={canEditSettings} currency={defaultCurrency}
+                  dealsFailed={dealsFailed} threadsFailed={threadsFailed}/>
+              </TabsContent>
+              <TabsContent value="threads" className="lead-panel space-y-3 overflow-y-auto">
+                <h3 className="text-base font-semibold">Histórico de conversas</h3>
+                {threadsFailed ? <Button variant="outline" onClick={fetchThreads}>Tentar carregar conversas</Button> :
+                 !threads.length ? <p className="text-muted-foreground">Nenhuma conversa vinculada a este lead.</p> :
+                 threads.map(t => <Link key={t.id} href={`/inbox?c=${encodeURIComponent(t.id)}`} onClick={() => onOpenChange(false)} className="lead-tile flex items-center justify-between gap-3">
+                   <span className="min-w-0"><strong>{chatStatus[t.status]}</strong> · {leadDate(t.last_message_at || t.created_at)}
+                   <span className="mt-1 block truncate text-muted-foreground">{t.last_message_text || 'Sem prévia de mensagem'}</span></span>
+                   <span className="lead-link">Abrir <ArrowUpRight size={14}/></span></Link>)}
+                {focusThread && <AiConversationInsight conversationId={focusThread.id}/>}
+              </TabsContent>
 
               {/* Details Tab */}
-              <TabsContent value="details" className="flex-1 overflow-y-auto px-4 py-3">
-                <div className="space-y-3">
+              <TabsContent value="details" className="lead-panel flex-1 overflow-y-auto">
+                <div className="grid items-start gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label className="text-muted-foreground text-xs">Nome</Label>
                     <Input
@@ -622,7 +653,7 @@ export function ContactDetailView({
                   </div>
                   <Button
                     onClick={saveDetails}
-                    disabled={savingDetails}
+                    disabled={!canSendMessages || savingDetails}
                     className="bg-primary hover:bg-primary/90 text-primary-foreground w-full"
                     size="sm"
                   >
@@ -637,7 +668,7 @@ export function ContactDetailView({
               </TabsContent>
 
               {/* Tags Tab */}
-              <TabsContent value="tags" className="flex-1 overflow-y-auto px-4 py-3">
+              <TabsContent value="tags" className="lead-panel flex-1 overflow-y-auto">
                 <div className="space-y-3">
                   <p className="text-xs text-muted-foreground">
                     Clique em uma etiqueta para adicionar ou remover deste contato.
@@ -654,7 +685,7 @@ export function ContactDetailView({
                           <button
                             key={tag.id}
                             onClick={() => toggleTag(tag.id)}
-                            disabled={savingTags}
+                            disabled={!canSendMessages || savingTags}
                             className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer ${
                               selected
                                 ? 'ring-2 ring-primary ring-offset-1 ring-offset-border'
@@ -676,7 +707,7 @@ export function ContactDetailView({
               </TabsContent>
 
               {/* Notes Tab */}
-              <TabsContent value="notes" className="flex-1 flex flex-col min-h-0 px-4 py-3">
+              <TabsContent value="notes" className="lead-panel flex-1 flex flex-col min-h-0 overflow-y-auto">
                 <div className="space-y-2 mb-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs text-muted-foreground">
@@ -686,7 +717,7 @@ export function ContactDetailView({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setAppointmentOpen(true)}
+                      disabled={!canSendMessages} onClick={() => setAppointmentOpen(true)}
                     >
                       <CalendarPlus className="size-3.5" />
                       Novo agendamento
@@ -700,7 +731,7 @@ export function ContactDetailView({
                   />
                   <Button
                     onClick={addNote}
-                    disabled={!newNote.trim() || savingNote}
+                    disabled={!canSendMessages || !newNote.trim() || savingNote}
                     className="bg-primary hover:bg-primary/90 text-primary-foreground"
                     size="sm"
                   >
@@ -733,8 +764,9 @@ export function ContactDetailView({
                             {note.note_text}
                           </p>
                           <button
+                            disabled={!canSendMessages} aria-label="Excluir nota"
                             onClick={() => deleteNote(note.id)}
-                            className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0"
+                            className="sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-red-400 transition-all cursor-pointer shrink-0"
                           >
                             <Trash2 className="size-3.5" />
                           </button>
@@ -755,7 +787,7 @@ export function ContactDetailView({
               </TabsContent>
 
               {/* Custom Fields Tab */}
-              <TabsContent value="custom" className="flex-1 overflow-y-auto px-4 py-3">
+              <TabsContent value="custom" className="lead-panel flex-1 overflow-y-auto">
                 {loadingCustom ? (
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -786,7 +818,7 @@ export function ContactDetailView({
                     ))}
                     <Button
                       onClick={saveCustomFields}
-                      disabled={savingCustom}
+                      disabled={!canSendMessages || savingCustom}
                       className="bg-primary hover:bg-primary/90 text-primary-foreground w-full"
                       size="sm"
                     >
@@ -802,8 +834,10 @@ export function ContactDetailView({
               </TabsContent>
 
               {/* Deals Tab */}
-              <TabsContent value="deals" className="flex-1 overflow-y-auto px-4 py-3">
-                {loadingDeals ? (
+              <TabsContent value="deals" className="lead-panel flex-1 overflow-y-auto">
+                <div className="mb-4 flex items-center justify-between gap-2"><h3 className="text-base font-semibold">Negócios do lead</h3>
+                  {canSendMessages && <LaunchContactDeal contact={contact} onCreated={() => { void fetchDeals(); onUpdated(); }}/>}</div>
+                {dealsFailed ? <Button variant="outline" onClick={fetchDeals}>Tentar carregar negócios</Button> : loadingDeals ? (
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="size-5 animate-spin text-primary" />
                   </div>
@@ -852,10 +886,11 @@ export function ContactDetailView({
                                   : 'text-red-400'
                               }
                             >
-                              {deal.status}
+                              {dealStatus[deal.status]}
                             </span>
                           )}
                         </div>
+                        {canSendMessages && <button type="button" className="lead-link mt-3" onClick={() => editDeal(deal)}>Editar negócio <ArrowUpRight size={14}/></button>}
                       </div>
                     ))}
                   </div>
@@ -864,8 +899,9 @@ export function ContactDetailView({
             </Tabs>
           </div>
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    {editor && <DealForm open deal={editor.deal} pipelineId={editor.deal.pipeline_id} stages={editor.stages}
+      onOpenChange={v => {if (!v) setEditor(null);}} onSaved={() => { void fetchDeals(); void fetchNotes(); onUpdated(); }}/>}
     <TemplatePicker
       open={templatePickerOpen}
       onOpenChange={setTemplatePickerOpen}
@@ -880,6 +916,6 @@ export function ContactDetailView({
         onCreated={fetchNotes}
       />
     )}
-    </>
+    </Dialog>
   );
 }

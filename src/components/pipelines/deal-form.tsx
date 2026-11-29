@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
 import { CURRENCIES } from '@/lib/currency';
 import type {
   Contact,
@@ -12,6 +13,7 @@ import type {
   Deal,
   DealOutcomeType,
   DealStatus,
+  Message,
   PipelineStage,
   Profile,
 } from '@/types';
@@ -49,6 +51,17 @@ import { fetchPagedRows } from '@/lib/supabase/fetch-paged';
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { AppointmentDialog } from '@/components/contacts/appointment-dialog';
 import { upsertDealFinancial } from '@/lib/deals/financials';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import {
+  chronologicalRecentMessages,
+  LINKED_CONVERSATION_PREVIEW_LIMIT,
+  messagePreviewText,
+} from '@/lib/inbox/conversation-preview';
 
 interface DealFormProps {
   open: boolean;
@@ -70,12 +83,9 @@ export function DealForm({
   onSaved,
 }: DealFormProps) {
   const supabase = createClient();
-  const {
-    accountId,
-    defaultCurrency,
-    canEditSettings,
-    hasAdvancedFeature,
-  } = useAuth();
+  const { accountId, defaultCurrency, canEditSettings, hasAdvancedFeature } =
+    useAuth();
+  const designPilot = OFFICIAL_DESIGN;
   const hasSalesActions = hasAdvancedFeature('sales_actions');
 
   const [title, setTitle] = useState('');
@@ -93,12 +103,31 @@ export function DealForm({
   const [stateCode, setStateCode] = useState('');
 
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [contactSearch, setContactSearch] = useState('');
+  const [contactSearchError, setContactSearchError] = useState(false);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [linkedConversation, setLinkedConversation] =
     useState<Conversation | null>(null);
+  const [linkedMessages, setLinkedMessages] = useState<Message[]>([]);
+  const [linkedConversationLoading, setLinkedConversationLoading] =
+    useState(false);
+  const [linkedConversationTargetKey, setLinkedConversationTargetKey] =
+    useState('');
 
   const [saving, setSaving] = useState(false);
   const [statusAction, setStatusAction] = useState<DealStatus | null>(null);
+  const [eventPaymentStageId, setEventPaymentStageId] = useState<string | null>(
+    null
+  );
+  const [isEventDeal, setIsEventDeal] = useState(false);
+  const [showPaymentConfirmation, setShowPaymentConfirmation] = useState(false);
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<'pix' | 'card' | 'other'>(
+    'pix'
+  );
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [ticketQuantity, setTicketQuantity] = useState('1');
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
   const [outcomeAction, setOutcomeAction] = useState<DealOutcomeType | null>(
     null
   );
@@ -132,6 +161,10 @@ export function DealForm({
   useEffect(() => {
     if (!open) return;
     setConfirmDelete(false);
+    setShowPaymentConfirmation(false);
+    setPaymentReference('');
+    setPaymentAmount('');
+    setTicketQuantity('1');
     if (deal) {
       setTitle(deal.title);
       setValue(String(deal.value ?? ''));
@@ -163,51 +196,146 @@ export function DealForm({
     }
   }, [open, deal, defaultStageId, stages, defaultCurrency]);
 
-  // Load supporting data once the sheet is open
+  useEffect(() => {
+    if (!open || !deal || !accountId) {
+      setIsEventDeal(false);
+      setEventPaymentStageId(null);
+      return;
+    }
+    let cancelled = false;
+    void supabase
+      .from('event_sales_operations')
+      .select('stage_ids')
+      .eq('account_id', accountId)
+      .eq('pipeline_id', pipelineId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled) return;
+        setIsEventDeal(Boolean(data));
+        const ids = data?.stage_ids as Record<string, string> | undefined;
+        setEventPaymentStageId(ids?.payment_pending ?? null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, deal, accountId, pipelineId, supabase]);
+
+  // The pilot searches contacts in small pages instead of downloading the
+  // entire account whenever a deal is opened. Classic keeps its current flow.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     (async () => {
-      const [contactRows, p] = await Promise.all([
-        fetchPagedRows((from, to) =>
-          supabase
-            .from('contacts')
-            .select('*')
-            .order('name')
-            .order('id')
-            .range(from, to)
-        ),
-        supabase.from('profiles').select('*').order('full_name'),
-      ]);
+      const profilesRequest = supabase.from('profiles').select('*').order('full_name');
+      const contactsRequest = designPilot
+        ? Promise.resolve(null)
+        : fetchPagedRows((from, to) =>
+            supabase
+              .from('contacts')
+              .select('*')
+              .order('name')
+              .order('id')
+              .range(from, to)
+          );
+      const [p, contactRows] = await Promise.all([profilesRequest, contactsRequest]);
       if (cancelled) return;
-      setContacts(contactRows as Contact[]);
       setProfiles((p.data ?? []) as Profile[]);
+      if (contactRows) setContacts(contactRows as Contact[]);
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, supabase]);
+  }, [open, supabase, designPilot]);
 
-  // Fetch linked conversation for the selected contact (newest open one).
+  useEffect(() => {
+    if (!open || !designPilot || !accountId) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const term = contactSearch.trim().replace(/[%_]/g, '');
+      const base = () => supabase
+        .from('contacts')
+        .select('id, account_id, name, phone, city, state_code')
+        .eq('account_id', accountId);
+      const nameQuery = base()
+        .ilike('name', `%${term}%`)
+        .order('name')
+        .limit(30);
+      const digits = term.replace(/\D/g, '');
+      const [names, phones] = await Promise.all([
+        nameQuery,
+        digits.length >= 3
+          ? base().ilike('phone', `%${digits}%`).order('name').limit(30)
+          : Promise.resolve({ data: [] }),
+      ]);
+      if (cancelled) return;
+      if (names.error || ('error' in phones && phones.error)) {
+        setContactSearchError(true);
+        return;
+      }
+      setContactSearchError(false);
+      const found = new Map<string, Contact>();
+      for (const row of [...(names.data ?? []), ...(phones.data ?? [])]) {
+        found.set(row.id, row as Contact);
+      }
+      setContacts((current) => {
+        const selected = current.find((item) => item.id === contactId)
+          ?? (deal?.contact_id === contactId ? deal.contact : undefined);
+        if (selected?.account_id === accountId) found.set(selected.id, selected);
+        return [...found.values()];
+      });
+    }, contactSearch.trim() ? 250 : 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, designPilot, accountId, contactSearch, contactId, deal, supabase]);
+
+  // Fetch the conversation explicitly linked to the deal. Older/manual deals
+  // may not have conversation_id, so they fall back to the contact's newest
+  // conversation. Only four messages are loaded for the lightweight preview.
   // Clearing on no-selection is sync with prop state; the populated
   // case runs setLinkedConversation inside the async fetch callback.
   useEffect(() => {
-    if (!open || !contactId) {
-      setLinkedConversation(null);
-      return;
-    }
+    if (!open || !contactId) return;
     let cancelled = false;
+    const targetKey = deal?.id ?? contactId;
     (async () => {
-      const { data } = await supabase
-        .from('conversations')
-        .select('*')
-        .eq('contact_id', contactId)
-        .order('last_message_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      setLinkedConversation(null);
+      setLinkedMessages([]);
+      setLinkedConversationLoading(true);
+      setLinkedConversationTargetKey('');
+
+      let conversationQuery = supabase.from('conversations').select('*');
+      conversationQuery = deal?.conversation_id
+        ? conversationQuery.eq('id', deal.conversation_id)
+        : conversationQuery
+            .eq('contact_id', contactId)
+            .order('last_message_at', { ascending: false })
+            .limit(1);
+
+      const { data, error } = await conversationQuery.maybeSingle();
       if (cancelled) return;
+      if (error) {
+        setLinkedConversationLoading(false);
+        return;
+      }
       const conversation = (data as Conversation | null) ?? null;
       setLinkedConversation(conversation);
+
+      if (conversation) {
+        const { data: messages } = await supabase
+          .from('messages')
+          .select('*')
+          .eq('conversation_id', conversation.id)
+          .order('created_at', { ascending: false })
+          .limit(LINKED_CONVERSATION_PREVIEW_LIMIT);
+        if (cancelled) return;
+        setLinkedMessages(
+          chronologicalRecentMessages((messages ?? []) as Message[])
+        );
+      }
 
       if (!deal && conversation?.assigned_agent_id) {
         const { data: assignee } = await supabase
@@ -217,6 +345,10 @@ export function DealForm({
           .eq('account_id', accountId)
           .maybeSingle();
         if (!cancelled && assignee?.id) setAssignedTo(assignee.id);
+      }
+      if (!cancelled) {
+        setLinkedConversationTargetKey(targetKey);
+        setLinkedConversationLoading(false);
       }
     })();
     return () => {
@@ -481,6 +613,34 @@ export function DealForm({
     onSaved();
   }
 
+  async function confirmEventPayment() {
+    if (!deal) return;
+    setConfirmingPayment(true);
+    try {
+      const response = await fetch('/api/event-sales/payment/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deal_id: deal.id,
+          payment_reference: paymentReference,
+          payment_method: paymentMethod,
+          confirmed_amount: Number(paymentAmount.replace(',', '.')),
+          ticket_quantity: Number(ticketQuantity),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(result.error || 'Não foi possível confirmar o pagamento.');
+        return;
+      }
+      toast.success('Pagamento confirmado e negócio marcado como comprado.');
+      onOpenChange(false);
+      onSaved();
+    } finally {
+      setConfirmingPayment(false);
+    }
+  }
+
   async function handleDelete() {
     if (!deal) return;
     setDeleting(true);
@@ -497,19 +657,40 @@ export function DealForm({
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={(nextOpen) => {
+      if (!nextOpen) setContactSearch('');
+      onOpenChange(nextOpen);
+    }}>
       <SheetContent
         side="right"
-        className="bg-popover border-border text-popover-foreground w-full p-0 sm:max-w-lg"
+        className={designPilot
+          ? 'domina-deal-sheet bg-popover border-border text-popover-foreground w-full p-0'
+          : 'bg-popover border-border text-popover-foreground w-full p-0 sm:max-w-lg'}
       >
         <div className="flex h-full flex-col">
-          <SheetHeader className="border-border/50 border-b p-4">
+          <SheetHeader className="border-border/50 border-b px-5 py-4 pr-14">
             <SheetTitle className="text-popover-foreground">
-              {deal ? 'Editar negócio' : 'Novo negócio'}
+              {deal && designPilot ? deal.title : deal ? 'Editar negócio' : 'Novo negócio'}
             </SheetTitle>
+            {deal && designPilot && (
+              <p className="text-muted-foreground text-xs">
+                {stages.find((stage) => stage.id === deal.stage_id)?.name ?? 'Negócio'}
+                {' · '}{deal.contact?.name || deal.contact?.phone || 'Contato não vinculado'}
+              </p>
+            )}
           </SheetHeader>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            {deal?.event_sales_summary && (
+              <section className="bg-primary/5 rounded-lg border p-3 text-sm">
+                <h3 className="mb-2 font-semibold">
+                  Resumo do atendimento · Fabi
+                </h3>
+                <p className="leading-relaxed whitespace-pre-wrap">
+                  {deal.event_sales_summary}
+                </p>
+              </section>
+            )}
             <div className="grid gap-2">
               <Label className="text-muted-foreground">Título</Label>
               <Input
@@ -524,6 +705,15 @@ export function DealForm({
               <Label className="text-muted-foreground">
                 Contato existente (opcional)
               </Label>
+              {designPilot && (
+                <Input
+                  value={contactSearch}
+                  onChange={(event) => setContactSearch(event.target.value)}
+                  placeholder="Buscar por nome ou telefone"
+                  aria-label="Buscar contato para vincular ao negócio"
+                  className="border-border bg-muted text-foreground"
+                />
+              )}
               <select
                 value={contactId}
                 onChange={(e) => {
@@ -538,12 +728,24 @@ export function DealForm({
                 className="border-border bg-muted text-foreground focus:border-primary focus:ring-primary h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:ring-1"
               >
                 <option value="">Criar contato pelo telefone</option>
+                {contactId && !contacts.some((contact) => contact.id === contactId) && selectedContact && (
+                  <option value={contactId}>{selectedContact.name || selectedContact.phone}</option>
+                )}
                 {contacts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name || c.phone}
                   </option>
                 ))}
               </select>
+              {designPilot && (
+                <p className={contactSearchError ? 'text-destructive text-xs' : 'text-muted-foreground text-xs'}>
+                  {contactSearchError
+                    ? 'Não foi possível buscar contatos. Tente novamente.'
+                    : contactSearch
+                      ? `Até 30 resultados por busca. ${contacts.length} contato(s) exibido(s).`
+                      : 'Digite para localizar um contato. A lista mostra os primeiros 30.'}
+                </p>
+              )}
 
               {contactId ? (
                 <div className="grid gap-2">
@@ -585,15 +787,100 @@ export function DealForm({
                 </div>
               )}
 
-              {linkedConversation && (
-                <Link
-                  href="/inbox"
-                  className="bg-primary/10 text-primary hover:bg-primary/20 mt-1 inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1 text-xs"
-                >
-                  <MessageSquare className="h-3 w-3" />
-                  Abrir conversa vinculada
-                </Link>
-              )}
+              {contactId &&
+              linkedConversationLoading &&
+              linkedConversationTargetKey !== (deal?.id ?? contactId) ? (
+                <span className="text-muted-foreground mt-1 inline-flex items-center gap-1.5 self-start text-xs">
+                  <Loader2 className="size-3 animate-spin" />
+                  Localizando conversa…
+                </span>
+              ) : contactId &&
+                linkedConversation &&
+                linkedConversationTargetKey === (deal?.id ?? contactId) ? (
+                <TooltipProvider delay={180}>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/inbox?c=${encodeURIComponent(linkedConversation.id)}`}
+                      className="bg-primary/10 text-primary hover:bg-primary/20 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors"
+                    >
+                      <MessageSquare className="h-3 w-3" />
+                      Abrir conversa vinculada
+                    </Link>
+
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Link
+                            href={`/inbox?c=${encodeURIComponent(linkedConversation.id)}`}
+                            aria-label="Ver as quatro mensagens mais recentes e abrir a conversa vinculada"
+                            className="border-border bg-card text-foreground hover:bg-muted inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors"
+                          />
+                        }
+                      >
+                        <MessageSquare className="h-3 w-3" />
+                        Últimas 4 mensagens
+                      </TooltipTrigger>
+                      <TooltipContent
+                        side="top"
+                        align="start"
+                        className="bg-popover text-popover-foreground ring-border block w-80 max-w-[min(20rem,calc(100vw-2rem))] p-3 text-left shadow-xl ring-1"
+                      >
+                        <p className="mb-2 text-xs font-semibold">
+                          Prévia da conversa
+                        </p>
+                        {linkedMessages.length === 0 ? (
+                          <p className="text-muted-foreground text-xs">
+                            Ainda não há mensagens nesta conversa.
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {linkedMessages.map((message) => {
+                              const outbound =
+                                message.sender_type !== 'customer';
+                              return (
+                                <div
+                                  key={message.id}
+                                  className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}
+                                >
+                                  <div
+                                    className={`max-w-[88%] rounded-lg px-2.5 py-1.5 ${
+                                      outbound
+                                        ? 'bg-primary text-primary-foreground'
+                                        : 'bg-muted text-foreground'
+                                    }`}
+                                  >
+                                    <p className="line-clamp-2 text-[11px] leading-relaxed">
+                                      {messagePreviewText(message)}
+                                    </p>
+                                    <p
+                                      className={`mt-0.5 text-[9px] ${
+                                        outbound
+                                          ? 'text-primary-foreground/70'
+                                          : 'text-muted-foreground'
+                                      }`}
+                                    >
+                                      {outbound ? 'Equipe' : 'Contato'} ·{' '}
+                                      {new Date(
+                                        message.created_at
+                                      ).toLocaleTimeString('pt-BR', {
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <p className="text-muted-foreground mt-2 text-[10px]">
+                          Clique no botão para abrir esta conversa.
+                        </p>
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                </TooltipProvider>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-[1fr_100px] gap-3">
@@ -804,21 +1091,123 @@ export function DealForm({
                     <Target className="h-4 w-4" />
                     Qualificar
                   </Button>
-                  <Button
-                    type="button"
-                    onClick={() => handleStatusChange('won')}
-                    disabled={!!statusAction || deal.status === 'won'}
-                    className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-10 w-full gap-1.5 px-2 text-sm whitespace-nowrap disabled:opacity-50"
-                  >
-                    {statusAction === 'won' ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
+                  {isEventDeal ? (
+                    deal.stage_id === eventPaymentStageId && canEditSettings ? (
+                      <div className="space-y-3 rounded-lg border p-3">
+                        <Button
+                          type="button"
+                          className="w-full"
+                          onClick={() =>
+                            setShowPaymentConfirmation((value) => !value)
+                          }
+                        >
+                          <Check className="h-4 w-4" /> Confirmar pagamento
+                        </Button>
+                        {showPaymentConfirmation && (
+                          <div className="space-y-3">
+                            <p className="text-muted-foreground text-xs">
+                              Confira a transação no PagBank. Um comprovante
+                              enviado no WhatsApp não confirma o recebimento.
+                            </p>
+                            <div className="grid gap-1.5">
+                              <Label htmlFor="event-payment-reference">
+                                Referência da transação
+                              </Label>
+                              <Input
+                                id="event-payment-reference"
+                                value={paymentReference}
+                                onChange={(event) =>
+                                  setPaymentReference(event.target.value)
+                                }
+                              />
+                            </div>
+                            <div className="grid gap-1.5">
+                              <Label htmlFor="event-payment-method">
+                                Forma de pagamento
+                              </Label>
+                              <select
+                                id="event-payment-method"
+                                value={paymentMethod}
+                                onChange={(event) =>
+                                  setPaymentMethod(
+                                    event.target.value as
+                                      'pix' | 'card' | 'other'
+                                  )
+                                }
+                                className="border-input bg-background min-h-10 rounded-md border px-3"
+                              >
+                                <option value="pix">Pix</option>
+                                <option value="card">Cartão</option>
+                                <option value="other">Outra</option>
+                              </select>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="grid gap-1.5">
+                                <Label htmlFor="event-payment-amount">
+                                  Valor recebido (R$)
+                                </Label>
+                                <Input
+                                  id="event-payment-amount"
+                                  inputMode="decimal"
+                                  value={paymentAmount}
+                                  onChange={(event) =>
+                                    setPaymentAmount(event.target.value)
+                                  }
+                                />
+                              </div>
+                              <div className="grid gap-1.5">
+                                <Label htmlFor="event-ticket-quantity">
+                                  Ingressos
+                                </Label>
+                                <Input
+                                  id="event-ticket-quantity"
+                                  type="number"
+                                  min="1"
+                                  max="100"
+                                  value={ticketQuantity}
+                                  onChange={(event) =>
+                                    setTicketQuantity(event.target.value)
+                                  }
+                                />
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              className="w-full"
+                              disabled={confirmingPayment}
+                              onClick={confirmEventPayment}
+                            >
+                              {confirmingPayment ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : null}
+                              Validar no CRM após conferir no PagBank
+                            </Button>
+                          </div>
+                        )}
+                      </div>
                     ) : (
-                      <>
-                        <Check className="h-4 w-4 shrink-0" />
-                        Marcar como ganho
-                      </>
-                    )}
-                  </Button>
+                      <p className="text-muted-foreground text-xs">
+                        Nesta operação, a compra só pode ser confirmada por um
+                        administrador após verificar o pagamento.
+                      </p>
+                    )
+                  ) : (
+                    <Button
+                      type="button"
+                      onClick={() => handleStatusChange('won')}
+                      disabled={!!statusAction || deal.status === 'won'}
+                      className="bg-primary text-primary-foreground hover:bg-primary/90 min-h-10 w-full gap-1.5 px-2 text-sm whitespace-nowrap disabled:opacity-50"
+                    >
+                      {statusAction === 'won' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <>
+                          <Check className="h-4 w-4 shrink-0" />
+                          Marcar como ganho
+                        </>
+                      )}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     onClick={() => setOutcomeAction('disqualification')}

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { requireActiveAccount, toErrorResponse } from '@/lib/auth/account';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { mirrorMediaDeliveryUrl } from '@/lib/storage/chat-media-server';
 
 export async function POST(request: Request) {
   try {
@@ -73,7 +74,9 @@ export async function POST(request: Request) {
       );
     }
 
-    const queuedProviderId = `mirror-group-job:${randomUUID()}`;
+    const jobId = randomUUID();
+    const queuedProviderId = `mirror-group-job:${jobId}`;
+    const deliveryUrl = mediaUrl ? mirrorMediaDeliveryUrl(mediaUrl, context.accountId, jobId, true) : null;
     const { data: message, error: messageError } = await supabaseAdmin()
       .from('whatsapp_group_messages')
       .insert({
@@ -98,6 +101,7 @@ export async function POST(request: Request) {
     const { error: jobError } = await supabaseAdmin()
       .from('mirror_group_outbound_jobs')
       .insert({
+        id: jobId,
         account_id: context.accountId,
         whatsapp_config_id: group.whatsapp_config_id,
         group_id: group.id,
@@ -105,7 +109,7 @@ export async function POST(request: Request) {
         group_jid: group.group_jid,
         content_type: contentType,
         content_text: contentText || null,
-        media_url: mediaUrl || null,
+        media_url: deliveryUrl,
         media_mime_type: mediaMimeType,
         media_filename: mediaFilename,
       });

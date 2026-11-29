@@ -27,9 +27,9 @@ export async function POST(request: Request) {
     }
 
     const provider = body.provider as AiProvider
-    if (provider !== 'openai' && provider !== 'anthropic') {
+    if (!['openai', 'anthropic', 'groq', 'openrouter'].includes(provider)) {
       return NextResponse.json(
-        { error: 'provider must be "openai" or "anthropic"' },
+        { error: 'provider must be openai, anthropic, groq or openrouter' },
         { status: 400 },
       )
     }
@@ -43,10 +43,10 @@ export async function POST(request: Request) {
     if (!apiKeyPlain) {
       const { data: existing } = await supabase
         .from('ai_configs')
-        .select('api_key')
+        .select('provider, api_key')
         .eq('account_id', accountId)
         .maybeSingle()
-      if (!existing?.api_key) {
+      if (!existing?.api_key || existing.provider !== provider) {
         return NextResponse.json(
           { error: 'Enter an API key to test.' },
           { status: 400 },

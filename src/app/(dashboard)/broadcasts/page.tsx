@@ -15,10 +15,12 @@ import {
 } from '@/components/ui/table';
 import { Radio, Plus, Loader2 } from 'lucide-react';
 import { useCan } from '@/hooks/use-can';
+import { hasManagedScheduling } from '@/lib/product-access/capabilities';
 import { useAuth } from '@/hooks/use-auth';
 import { GatedButton } from '@/components/ui/gated-button';
 import { getBroadcastStatus } from '@/lib/broadcast-status';
 import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
+import { ScheduledMessagesPanel } from '@/components/broadcasts/scheduled-messages-panel';
 
 /**
  * Poll cadence while any broadcast is sending. Kept modest so we don't
@@ -60,8 +62,8 @@ function RateCell({
 
 export default function BroadcastsPage() {
   const router = useRouter();
-  const { hasAdvancedFeature, profileLoading } = useAuth();
-  const hasAccess = hasAdvancedFeature('broadcasts');
+  const { accountId, capabilities, hasAdvancedFeature, profileLoading } = useAuth();
+  const hasAccess = hasAdvancedFeature('broadcasts') || hasManagedScheduling(accountId, capabilities);
   const canCreate = useCan('send-messages');
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,9 +94,9 @@ export default function BroadcastsPage() {
   }
 
   useEffect(() => {
-    if (profileLoading || !hasAccess) return;
+    if (profileLoading || !hasAccess || hasManagedScheduling(accountId, capabilities)) return;
     fetchBroadcasts();
-  }, [profileLoading, hasAccess]);
+  }, [profileLoading, hasAccess, accountId, capabilities]);
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === 'sending'),
@@ -147,6 +149,10 @@ export default function BroadcastsPage() {
 
   if (!hasAccess) {
     return <PreviewModuleComingSoon moduleKey="broadcasts" />;
+  }
+
+  if (hasManagedScheduling(accountId, capabilities)) {
+    return <div className="mx-auto max-w-5xl"><ScheduledMessagesPanel /></div>;
   }
 
   if (loading) {
@@ -213,9 +219,10 @@ export default function BroadcastsPage() {
           className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
           <Plus className="h-4 w-4" />
-          Nova campanha
+          {hasManagedScheduling(accountId, capabilities) ? 'Nova campanha Mirror' : 'Nova campanha'}
         </GatedButton>
       </div>
+
 
       {broadcasts.length === 0 ? (
         <div className="border-border bg-card flex h-64 flex-col items-center justify-center rounded-xl border">

@@ -1,506 +1,109 @@
-# DOMINA CRM - Handoff
+# Handoff do DOMINA CRM
 
-Atualizado em: 29/07/2026
+Manual de continuidade do produto, do desenvolvimento e da Operação 360. Atualizado em **29 de novembro de 2026**, horário de Fortaleza. Destinado à administração do DOMINA e a quem assumir a manutenção técnica ou comercial.
 
-## Leitura obrigatoria
-
-Este documento registra o ponto exato de retomada do reposicionamento:
+## 1 Comece por aqui
 
-- assinatura unica DOMINA;
-- Radar com creditos;
-- cobranca Asaas;
-- entrada automatica de leads no funil;
-- retirada de Campanhas, Automacoes, Fluxos e Agentes IA;
-- conexoes de WhatsApp conforme a modalidade configurada.
+O DOMINA é um CRM multiempresa para organizar contatos, conversas de WhatsApp, funis e rotinas comerciais. Uma empresa pode usar o CRM por assinatura ou contratar a **Operação 360 — DOMINA IA Gerenciada**, que inclui acompanhamento e otimização contínua da operação de vendas. O DOMINA Avançado é um conjunto de capacidades habilitadas por conta.
 
-O trabalho esta parcialmente implementado no checkout local. A migration nova
-FOI aplicada e validada no Supabase de producao em 29/07/2026. O conjunto de
-alteracoes foi publicado na Vercel no mesmo dia e esta ativo no dominio oficial.
+**Produção confirmada em 29/11.** O domínio `dominacrm.vercel.app` resolvia para o deployment `dpl_4yGwGSfAxgWe36XSAYJkkDhBEVcw`, publicado em 27/11 e em estado `READY`. A rota `/login` respondeu HTTP 200. A consulta da Vercel não trouxe commit ou manifesto para vincular esse deployment ao checkout. [Aplicação](https://dominacrm.vercel.app) · [Projeto Vercel](https://vercel.com/omaestrodaias-projects/dominacrm)
 
-Nao considerar a entrega concluida antes de integrar as pendencias, executar a
-bateria completa de testes e seguir o procedimento canonico de publicacao.
+**Estado do código.** O repositório está na branch `codex/ss27-sales-operation`, HEAD `0f71495`, com mais de 200 entradas locais modificadas, removidas ou não rastreadas, no momento do inventário. Parte da evolução foi publicada por cópias isoladas. Antes de reproduzir ou atualizar produção, reconcilie o commit, o diff autorizado e o manifesto da publicação quando disponível. [Repositório DOMINA CRM](https://github.com/iacomexcelencia-rgb/domina-crm)
 
-## Producao atualmente em uso
+**Acesso aos ambientes.** O Supabase de homologação respondeu como ativo. O conector disponível recusou acesso ao banco de produção durante este handoff. A referência de produção consta na configuração local e na documentação operacional. Mantenha a aplicação das migrações, o inventário de contas e os testes atuais de RLS como pontos a confirmar com a equipe que administra o banco.
 
-- Aplicacao: https://dominacrm.vercel.app
-- Projeto Vercel: `dominacrm`
-- Equipe Vercel: `OMaestrodaIA`
-- Project ID: `prj_8YvglEPYOVXcThTeth5thJV9Vxph`
-- Team/Org ID: `team_HUL6LZMLyz7jD2pPXif40Rgr`
-- Supabase: projeto `fabricadementores`
-- Railway: projeto `upbeat-liberation`, servico `domina-crm`
-- Railway hospeda somente o worker persistente do DOMINA Mirror.
-- Vercel hospeda somente o CRM Next.js.
+**Primeira hora de retomada**
 
-A conta principal esta em uso real. Preservar contatos, funis,
-conversas, configuracao e sessao do Mirror durante todo o rollout.
+1. Confirme o acesso à Vercel, ao Supabase certo e à VPS do Mirror com o responsável por cada ambiente. Registre a versão ativa de cada serviço.
+2. Abra o CRM com uma conta autorizada e confira a empresa ativa. Para manutenção global, use o chat geral do DOMINA. Para configuração ou visual de um cliente, use o chat daquela empresa.
+3. Inventarie as mudanças locais antes de criar uma cópia isolada. Use dados e canal de WhatsApp de teste em homologação.
+4. Para assumir a rotina da Operação 360, abra a fila global e confira quais empresas têm dados, conversas em espera, oportunidades a tratar e falhas de envio. [Central da Operação 360](https://dominacrm.vercel.app/admin/operacao-360)
 
-## Produto aprovado
+## 2 Produto e módulos
 
-### Planos
+| Área | Entrada | Escopo |
+| --- | --- | --- |
+| Dashboard e agenda | `/dashboard` e `/agenda` | Indicadores, compromissos, lembretes, tarefas e responsáveis conforme acesso. |
+| Atendimento | `/inbox` | Conversas, grupos, atribuição, etiquetas, estado da conversa e WhatsApp por canal. |
+| Contatos e funis | `/contacts` e `/pipelines` | Contatos, negócios, etapas, etiquetas, histórico e movimentações no funil. |
+| Radar e entrada de leads | `/radar` e `/lead-intake` | Prospecção, créditos quando aplicáveis e encaminhamento de novos leads. |
+| Rotinas e integração | `/agents`, `/broadcasts`, `/automations`, `/flows` e `/integrations` | Agentes, campanhas, agendamentos, automações, fluxos e conexões sob permissões e capacidades. |
+| Comercial avançado | `/commercial` e `/analytics` | Catálogo, negócios, propostas e cobrança, além de indicadores e previsão. |
+| Conta e plataforma | `/settings`, `/billing`, `/checkout` e `/admin` | Equipe, canais, assinatura, acesso e gestão global. |
 
-- DOMINA CRM: assinatura unica de R$ 79,90 por mes, com ate 3 usuarios, CRM,
-  Radar, funis e WhatsApp conforme a conexao configurada.
-- Novos cadastros exigem assinatura; nao existe mais trial gratuito.
-- Acessos temporarios ja concedidos sao preservados ate a data atual de fim.
-- Assinante ativo: 20 creditos gratuitos por ciclo mensal, sem acumulacao.
-- Pacotes Radar:
-  - 100 creditos por R$ 19,90;
-  - 300 creditos por R$ 49,90;
-  - 1.000 creditos por R$ 129,90.
+**Oferta.** O catálogo Asaas no checkout local define uma assinatura de R$ 79,90/mês. Os códigos `essential` e `complete` convergem para essa mesma assinatura. R$ 129,90 aparece no código como pacote de 1.000 créditos do Radar. Há histórico comercial de faixas 79 e 129. Confira a oferta vigente e os contratos legados antes de alterar cobrança ou comunicação comercial. [Catálogo Asaas](src/lib/billing/asaas.ts)
 
-### Escopo do CRM
+**Avançado.** O controle central de capacidades distingue `base` e `advanced`. Tarefas, fila de vendas, analytics, integrações Google/Outlook, IA gerenciada e propostas têm estágios diferentes de implantação. A agenda pública com Google foi homologada com dados fictícios. A verificação comercial do OAuth, a habilitação do Outlook e a homologação funcional completa de propostas e cobrança Asaas por empresa seguem como gates documentados a revalidar. A conta Kleisso continua no Base por decisão de produto. [Capacidades](src/lib/product-access/capabilities.ts) · [Roadmap do Avançado](docs/DOMINA-ADVANCED-ROADMAP-STATUS.md) · [Homologação](docs/advanced-staging.md)
 
-O DOMINA passa a ser um CRM simples e de alta performance para empresarios que
-precisam organizar contatos, WhatsApp, prospeccao e funis.
+**Fila de atendimento.** A última validação funcional registrada em 22/11 confirmou etiquetas de etapa e atendimento humano, filtros combináveis e contagens no menu e no botão. As etapas são agrupadas por funil, com IDs distintos para nomes iguais. As contagens acompanham a busca e os demais filtros. O botão humano aparece apenas em contas com agente ativo. O critério usa a atribuição humana ou a pausa/desativação da IA, conforme o agente ativo no canal. [Componente da fila](src/components/inbox/conversation-list.tsx) · [Critérios das etiquetas](src/lib/inbox/conversation-badges.ts)
 
-Campanhas, Automacoes, Fluxos e Agentes IA saem da experiencia. As tabelas
-antigas permanecem temporariamente para rollback.
+## 3 Empresas e controle de acesso
 
-O recurso leve `/api/ai/draft` deve continuar disponivel para sugestoes e
-rascunhos. Agentes autonomos ficam bloqueados.
+A sessão autenticada determina a empresa ativa. O código combina a autorização do servidor, o contexto propagado às consultas e as políticas RLS do banco. A aplicação tem papéis de equipe por conta. A administração global e a experiência de um cliente são pontos de entrada com permissões distintas.
 
-## Estado do codigo atual
+**Seletor de empresas.** A troca entre a conta principal e a Moving foi validada no onboarding de 18/11. O endpoint `/api/account/companies` restringe a operação à identidade principal, consulta `owner_company_choices()` e chama `switch_owner_company()`. Existe SQL local posterior para listar todas as contas, inclusive futuras, e ocultar o perfil de suporte das listagens da equipe. A aplicação desse SQL no banco de produção e o isolamento entre duas contas comuns ainda precisam de confirmação direta. [Endpoint](src/app/api/account/companies/route.ts) · [Sessões gerenciadas](supabase/migrations/20261118210916_managed_company_sessions.sql) · [Migração do seletor global](supabase/migrations/20261119190646_global_owner_company_selector.sql)
 
-### 1. Migration aditiva criada e aplicada
+**Consentimento para suporte e tickets.** A solicitação do produto é adicionar um switch em **Configurações → Equipe** para clientes de assinatura comum. A autorização deve liberar a entrada da administração global, criar um ticket com ID e registrar o acesso com data e hora. Revogar o switch deve encerrar a autorização. Operações gerenciadas são exceção à exigência do switch. Em **Admin Global → Empresas/Assinaturas**, o modal solicitado reúne informações da empresa, histórico de tickets, tipo de intervenção, descrição e observações, com os estados em aberto, resolvido e não resolvido.
 
-Arquivo:
+O código tem uma prévia administrativa com registro em `platform_support_access_logs`. A entrega completa do switch, da revogação e dos tickets segue pendente de comprovação. Para concluir, teste concessão, revogação em sessão já aberta, negação por rota direta e API, isolamento de tickets e exceção para gerenciadas em homologação. Vincule o log ao ticket para rastrear quem autorizou, entrou e encerrou. [Prévia administrativa](src/app/%28dashboard%29/admin/accounts/%5BaccountId%5D/preview/page.tsx) · [Migração de auditoria da prévia](supabase/migrations/20260923150000_platform_support_account_preview.sql)
 
-- `supabase/migrations/20260728120000_domina_essential_billing_radar_intake.sql`
+## 4 Operação 360 e agentes
 
-Inclui:
+**Rotina diária.** Em **Admin Global → Operação 360**, comece pela fila única e pelo resumo diário. A fila reúne espera por atendimento humano, oportunidades paradas ou com previsão vencida, problemas de conexão de WhatsApp e falhas de envio agendado. Use os links para abrir a conversa, a oportunidade ou a área correspondente na empresa correta. O resumo mostra novos contatos, conversas com atividade, novas oportunidades e falhas em envios agendados. Cards e métricas por empresa abrem detalhes dos registros. Leia a cobertura de empresas com dados antes de interpretar um total. O recorte diário segue `America/Fortaleza`. [Central](https://dominacrm.vercel.app/admin/operacao-360) · [Leitura e métricas](src/lib/platform/operation-360-server.ts)
 
-- metadados de plano e provedor de cobranca em `accounts`;
-- limite padrao de 3 membros;
-- flags de ativacao:
-  - `essential_billing_enabled`;
-  - `radar_credits_enabled`;
-  - `lead_intake_enabled`;
-  - `mirror_send_enabled`;
-  - `mirror_send_beta_enabled`;
-- compatibilidade com acessos temporarios antigos;
-- pedidos e eventos idempotentes de billing;
-- livro-razao, lotes, reservas e consumo FIFO de creditos do Radar;
-- concessao mensal de creditos somente apos assinatura ativa;
-- concessao mensal de 20 creditos sem carregar o saldo mensal anterior;
-- pacotes com validade de 12 meses;
-- etapa de entrada configuravel por funil;
-- fila e RPCs de classificacao de leads;
-- RLS, indices, protecoes e grants.
+**Carteira.** A consulta usa `managed_service_contracts` e inclui explicitamente a Fábrica de Mentores. A Fábrica usa a conta principal. A Moving tem conta própria e funil Moving Black, com Novo contato, Em conversa, Convite apresentado e Adesão confirmada. No registro de onboarding, o pareamento e a configuração da IA da Moving ainda dependiam de validação. Use o cadastro de contratos e a tela de WhatsApp para conferir a carteira, o canal e o agente atuais antes de trabalhar em outra empresa. [Operação Moving](docs/moving-operacao-gerenciada.md)
 
-Regra de seguranca:
+**Fabi e Sergipe Summit.** Essa operação concentra entrada de mensagens, qualificação, encaminhamento humano, retomadas e lembretes. Avalie pedido de humano, motivo da pausa, fila de saída e entrega ao WhatsApp em conjunto. O CRM mantém estado de conversa e o Mirror também verifica a pausa na hora de enviar. A migração local `20261127145324_fabi_handoff_whatsapp_alerts.sql` registra a implementação de alertas por WhatsApp no encaminhamento. A aplicação em produção e a entrega de uma notificação real precisam de confirmação. [Operação SS27](docs/ss27-sales-operation.md) · [Tratamento de pausa e retomada](docs/fabi-demora-envio-2026-10-28.md) · [Alertas de encaminhamento](supabase/migrations/20261127145324_fabi_handoff_whatsapp_alerts.sql)
 
-- flags novas ficam desligadas para contas ja existentes;
-- novas contas recebem os recursos novos conforme os defaults da migration;
-- isso evita mudar silenciosamente contas existentes em producao.
+**Sinais para evoluir.** O painel começa com fatos verificáveis do CRM. Intenção de compra, objeção, promessa de retorno, qualidade da resposta e oportunidade de retomada exigem interpretação da conversa e confirmação humana. Se entrarem na fila, mostre a evidência, o motivo da prioridade e a ação sugerida. Mantenha o envio sob a política de autonomia da empresa.
 
-Aplicacao em producao:
+## 5 Arquitetura e ambientes
 
-- projeto confirmado: `fabricadementores` (`vjzoxwufoaubofcdkauh`);
-- validacao integral executada primeiro dentro de `BEGIN`/`ROLLBACK`;
-- aplicacao definitiva concluida no SQL Editor com papel `postgres`;
-- versao `20260728120000` registrada em
-  `supabase_migrations.schema_migrations`;
-- sete tabelas, novas colunas de `accounts` e nove RPCs confirmados pela API
-  REST com a `service_role`;
-- flags das contas existentes permaneceram desligadas.
+| Componente | Onde roda | Responsabilidade |
+| --- | --- | --- |
+| Aplicação web | Vercel, `dominacrm`, equipe `omaestrodaias-projects` | Next.js App Router, telas, APIs, webhooks e relatórios. |
+| Aplicação de homologação | Vercel, `domina-crm-homologacao` | Testes separados da publicação oficial. O checkout local estava vinculado a este projeto. |
+| Banco de produção | Supabase `fabricadementores`, ref `vjzoxwufoaubofcdkauh` | Postgres, autenticação, RLS, Realtime, Storage e filas persistentes. Referência operacional documentada. |
+| Banco de homologação | Supabase `DOMINA CRM Homologacao`, ref `ovrgampkdffguhkwqgym` | Ambiente confirmado ativo. Use contas fictícias para comparar Base e Avançado. |
+| DOMINA Mirror | VPS Hostinger, `/opt/domina-mirror` | Processo Node persistente com Baileys, sessões WhatsApp e processamento de entrada e saída. Último destino confirmado na documentação operacional. |
+| Processos auxiliares | `workers/domina-jobs` e `workers/event-sales-inbound` | Filas de tarefas, integrações e processamento do evento. Confirme o executor de cada operação e o papel de Supabase Cron antes de intervir. |
 
-### 2. Limite de equipe
+**Stack do checkout.** Node.js ≥ 20, Next.js 16.4.6, React 19, TypeScript, Tailwind CSS 4 e Base UI. As versões efetivas para builds reproduzíveis estão em `package-lock.json`. O README da raiz conserva a base upstream wacrm. Use este handoff e os runbooks DOMINA para os destinos operacionais. [Dependências](package.json)
 
-Arquivo:
+**Caminho de uma mensagem.** A API oficial da Meta e o DOMINA Mirror são integrações distintas. No Mirror, o worker identifica a conexão, processa a entrada e alimenta o CRM. Envios do CRM entram na fila persistente e são consumidos pela sessão do canal. A conversa, a oportunidade, o agendamento e o job têm responsabilidades distintas. Para uma falha, siga **empresa → canal → conversa → evento ou job → confirmação do provedor**.
 
-- `src/app/api/account/invitations/route.ts`
+**Dados e serviços.** `src/app/api` concentra integrações e APIs. `src/lib` reúne regras de domínio. `supabase/migrations` guarda evolução de schema, políticas e RPCs. `vercel.json` registra a chamada periódica do relatório de qualidade de leads. A autenticação de integrações e os tokens permanecem nos ambientes autorizados. [Deploy web](scripts/deploy-vercel-production.ps1) · [Operação do Mirror](infra/hostinger-mirror/README.md) · [API pública e escopos](docs/public-api.md)
 
-Estado:
+## 6 Desenvolvimento publicação e recuperação
 
-- bloqueia convite que ultrapasse `accounts.max_members`;
-- considera membros ativos e convites pendentes;
-- valor padrao esperado: 3.
+**Preparação local.** Use uma cópia isolada com `npm ci` e `npm run dev`. Comece por `.env.local.example` e obtenha credenciais de homologação pelos canais autorizados. Este checkout tem `.env.local` apontando para produção e o vínculo da CLI Supabase apontando para homologação. Confirme o destino de cada comando. Leia o `AGENTS.md` e a documentação da versão do Next.js em `node_modules/next/dist/docs/` antes de alterar código.
 
-Falta validar com RLS e fluxo real de convite apos a migration.
+**Testes.** Rode `npm run typecheck`, `npm run lint`, `npm test` e `npm run build` de acordo com a entrega. Use `npm run test:e2e`, com dados fictícios e contas separadas, para os fluxos tocados. Em mudanças de acesso, valide Base, Avançado e Admin Global, inclusive negativa por API. Em alterações de WhatsApp, valide o caminho real de um envio de teste num canal autorizado.
 
-### 3. Asaas
+**Publicação web.** O script `scripts/deploy-vercel-production.ps1` usa o vínculo de produção e cria uma cópia, com opção `-StageOnly` para preparar o build antes da troca do domínio. Ele também inclui arquivos locais que não estão no Git, salvo exclusões próprias. Para este checkout, monte a entrega a partir de uma fonte conhecida e confira o manifesto. Guarde o identificador do release anterior e verifique o vínculo do domínio, o login e o fluxo autenticado depois da promoção. Se precisar voltar, confira a compatibilidade da versão anterior com o schema e os workers ativos.
 
-Arquivos:
+**Migrações e workers.** Confirme o ref do projeto, a migração registrada, o impacto de RLS e o caminho de recuperação antes da execução. O app web e o worker têm publicações independentes. A documentação da VPS registra a migração do Mirror para a Hostinger. Use o runbook da VPS para atualizar o serviço, confira o volume persistente e mantenha um único consumidor por sessão de WhatsApp. [Script Vercel](scripts/deploy-vercel-production.ps1) · [Runbook da VPS](infra/hostinger-mirror/README.md)
 
-- `src/lib/billing/asaas.ts`
-- `src/lib/billing/asaas.test.ts`
-- `src/app/api/billing/asaas/checkout/route.ts`
-- `src/app/api/billing/asaas/checkout/route.test.ts`
-- `src/app/api/billing/asaas/webhook/route.ts`
-- `src/app/api/billing/asaas/webhook/route.test.ts`
+**Backup.** O runbook registra backup criptografado diário do Mirror no bucket privado `domina-mirror-backups` e um ensaio histórico de leitura e descriptografia. Confirme a última execução e a capacidade de abrir a cópia em área isolada antes de usar o backup em recuperação. Para Postgres, confira retenção, última cópia e procedimento de restauração no painel Supabase. Preserve mídia privada, contatos, mensagens, sessões do WhatsApp e credenciais em todos os processos de transferência. [Backup e restauração do Mirror](infra/hostinger-mirror/README.md)
 
-Implementado:
+## 7 Diagnóstico e ordem de retomada
 
-- catalogo Essencial, Completo e tres pacotes Radar;
-- checkout por Pix, boleto e cartao;
-- Essencial publico;
-- Completo bloqueado sem `mirror_send_beta_enabled`;
-- pedidos idempotentes;
-- webhook idempotente;
-- ativacao, renovacao, atraso, cancelamento e estorno;
-- concessao dos creditos do pacote somente apos confirmacao.
+| Sintoma | Primeira verificação | Evidência de resolução |
+| --- | --- | --- |
+| Empresa errada ou dados faltando | Conta ativa, papel, sessão, canal e filtros. | Conta autorizada vê seus registros. Conta comum de outra empresa tem acesso negado. |
+| Conversa sem resposta da IA | Atribuição, pausa, agente do canal, fila, erro de provedor e estado do worker. | Pausa humana respeitada, ou resposta recebida no canal de teste. |
+| Agendamento não entregue | Estado do agendamento, job de saída, canal e confirmação do provedor. | Resultado terminal com causa identificada. Reenvio só após conferir entrega e idempotência. |
+| Regra ou métrica divergente | Empresa, etapa, horário de corte e origem dos registros. | Fila, detalhe e consulta de origem reconciliados no mesmo recorte. |
+| Cobrança ou proposta divergente | Conta Asaas, produto, pedido, evento e webhook. | Pagamento conciliado e processamento idempotente. |
 
-Variaveis ainda precisam ser configuradas:
+**Pendências em ordem de dependência**
 
-- `ASAAS_API_KEY`
-- `ASAAS_API_URL` (sandbox durante homologacao; producao depois)
-- `ASAAS_WEBHOOK_TOKEN`
-
-Nunca registrar valores dessas chaves neste documento, Git ou logs.
-
-Rota e testes de billing estao alinhados; a bateria completa passou antes da
-publicacao.
-
-Concluido localmente em 2026-07-29:
-
-- tela de checkout para Essencial e pacotes Radar;
-- Pix, boleto e cartao na interface;
-- Completo continua fora do checkout publico;
-- painel de assinatura preparado para assinatura direta;
-- extrato de creditos disponivel no Radar.
-
-Ainda falta:
-
-- homologacao sandbox do Asaas e webhooks reais;
-- configuracao segura das variaveis na Vercel;
-- `ASAAS_API_KEY`, `ASAAS_API_URL` e `ASAAS_WEBHOOK_TOKEN` nao estao
-  configuradas no ambiente local nem na Vercel de producao.
-- sem essas variaveis, login e uso normal continuam funcionando; somente a
-  criacao de cobranca retorna servico indisponivel.
-
-### 4. Radar com creditos
-
-Arquivo alterado:
-
-- `src/lib/radar/server.ts`
-
-Implementado parcialmente:
-
-- contas com `radar_credits_enabled` consultam saldo;
-- pesquisa e limitada ao saldo disponivel;
-- reserva ocorre antes da consulta ao Places;
-- somente leads novos, validos, com telefone e salvos consomem credito;
-- duplicados, falhas e telefone invalido nao devem consumir;
-- reserva e finalizada com o consumo real, inclusive em erro.
-
-Concluido localmente em 2026-07-29:
-
-- saldo e extrato adicionados ao `RadarSnapshot`;
-- saldo, alerta baixo e botao `Adicionar creditos` na interface;
-- interface dos tres pacotes;
-- quantidade solicitada limitada ao saldo;
-- saldo zerado bloqueia nova busca;
-- limite de 10 pesquisas automaticas por hora e por conta;
-- testes unitarios do limite.
-
-Ainda falta:
-
-- testes de integracao do ciclo reservar/finalizar em banco de teste;
-- confirmar que contas antigas com flag desligada continuam sem alteracao;
-- verificar custo real e quantidade retornada pelo Google Places.
-
-### 5. Landing e navegacao
-
-Arquivos:
-
-- `src/app/page.tsx`
-- `src/app/landing.module.css`
-- `src/components/layout/sidebar.tsx`
-
-Implementado:
-
-- landing reposicionada para organizacao comercial, Radar, funis e WhatsApp;
-- preco unico e pacotes apresentados;
-- Completo identificado como beta;
-- Campanhas, Automacoes, Fluxos e Agentes IA removidos da barra lateral.
-
-Validacao focada de landing/sidebar passou em typecheck e lint durante o
-desenvolvimento isolado. Precisa ser revalidada no conjunto integrado e em
-desktop/mobile.
-
-### 6. Modulos antigos bloqueados
-
-Arquivos centrais:
-
-- `src/lib/product-access/modules.ts`
-- `src/lib/product-access/modules.test.ts`
-- `src/lib/product-access/unavailable-page.tsx`
-- layouts em:
-  - `src/app/(dashboard)/broadcasts/layout.tsx`
-  - `src/app/(dashboard)/automations/layout.tsx`
-  - `src/app/(dashboard)/flows/layout.tsx`
-  - `src/app/(dashboard)/agents/layout.tsx`
-- varias rotas em `src/app/api/ai`, `src/app/api/automations`,
-  `src/app/api/flows`, `src/app/api/v1/broadcasts` e
-  `src/app/api/whatsapp/broadcast`;
-- `src/components/dashboard/quick-actions.tsx`.
-
-Implementado:
-
-- paginas retornam indisponibilidade profissional;
-- APIs antigas retornam HTTP 410, resposta padronizada e `no-store`;
-- atalhos antigos foram removidos;
-- `/api/ai/draft` foi preservada;
-- nenhuma tabela ou dado antigo foi removido.
-
-Validacao focada:
-
-- 9/9 testes passaram;
-- lint focado sem erros;
-- `git diff --check` passou.
-
-Revisar textos em PT-BR no navegador. O PowerShell exibiu alguns caracteres
-acentuados de forma incorreta; confirmar se e apenas codificacao do terminal ou
-se os arquivos precisam ser salvos novamente em UTF-8.
-
-### 6.1 Reativacao exclusiva para admin global - 29/07/2026
-
-Por solicitacao da proprietaria, os quatro modulos preservados foram
-restaurados exclusivamente para administradores globais ativos:
-
-- Campanhas (`/broadcasts`);
-- Automacoes (`/automations`);
-- Fluxos (`/flows`);
-- Agentes IA (`/agents`).
-
-Controles aplicados:
-
-- os quatro links aparecem na barra lateral somente quando
-  `isPlatformAdmin` e verdadeiro;
-- cada layout valida novamente `platform_admins` no servidor;
-- as paginas mantem a verificacao cliente ja existente;
-- APIs interativas foram restauradas, mas o middleware retorna HTTP 403 para
-  usuarios comuns;
-- campanhas via API v1 mantem a verificacao de admin global propria;
-- crons continuam protegidos por `AUTOMATION_CRON_SECRET`;
-- execucoes autonomas de Fluxos, Automacoes e resposta automatica de IA
-  ignoram recursos cujo criador nao seja um admin global ativo.
-
-Verificacao:
-
-- admin global ativo confirmado: `omaestrodaia@gmail.com`;
-- typecheck aprovado;
-- lint sem erros, apenas 12 avisos preexistentes fora do escopo;
-- 76 arquivos de teste e 667 testes aprovados;
-- build local e build Vercel concluidos com 74 paginas;
-- deployment `dpl_ErvWx5pmVEektK76sDzWGMovMP4J` em estado `Ready`;
-- alias oficial `https://dominacrm.vercel.app`;
-- `/flows` sem sessao redireciona para `/login` com HTTP 307;
-- `/api/flows` sem sessao responde HTTP 401;
-- logs do deployment sem falhas de runtime apos os smoke tests.
-
-### 7. Entrada automatica de leads
-
-Arquivos criados:
-
-- `src/lib/lead-intake/types.ts`
-- `src/lib/lead-intake/validation.ts`
-- `src/lib/lead-intake/process-first-inbound.ts`
-- `src/lib/lead-intake/validation.test.ts`
-- `src/lib/lead-intake/process-first-inbound.test.ts`
-- `src/app/api/lead-intake/route.ts`
-
-Implementado:
-
-- tipos da fila;
-- validacao de paginacao;
-- classificacao individual e em lote;
-- servico para chamar `process_first_inbound_lead`;
-- GET da fila e funis;
-- POST de classificacao via `classify_lead_intake`;
-- idempotencia prevista pelos RPCs da migration.
-
-Testes focados:
-
-- 5/5 passaram.
-
-Concluido em 2026-07-29:
-
-- corrigida a tipagem de `src/lib/lead-intake/validation.ts`;
-- `processFirstInboundLead` conectado somente a primeira mensagem
-  `customer_inbound`, depois da persistencia da mensagem;
-- caminho `phone_outbound` continua retornando antes do intake;
-- criado card `Novos leads aguardando classificacao` no Painel;
-- criado modal com classificacao individual e em lote;
-- criada pagina `/lead-intake`;
-- `Lancar no funil` fica oculto na conversa quando
-  `lead_intake_enabled = true`;
-- criacao manual continua disponivel nos fluxos de contatos importados/manuais;
-- contexto de autenticacao atualizado com plano, billing e flags novas.
-
-Pendencias:
-
-- validar os RPCs em banco de teste com os cenarios de um funil, nenhum funil,
-  varios funis e retorno antes/depois de 30 dias;
-- executar teste visual autenticado do card, modal e pagina.
-
-### 8. DOMINA Mirror
-
-Ainda nao foi iniciado nesta rodada.
-
-Regra aprovada:
-
-- manter o worker principal atual intocado;
-- criar worker Railway separado, volume separado e sessoes separadas;
-- liberar envio apenas para conta de teste com as flags de beta;
-- homologar texto, midia, documentos, falha, confirmacao, reconexao,
-  persistencia, deduplicacao e multiplas contas;
-- so depois promover para clientes.
-
-Nao ativar `mirror_send_enabled` na Fabrica durante desenvolvimento.
-
-## Alteracoes anteriores ainda presentes no working tree
-
-O checkout ja estava sujo antes deste reposicionamento. Nao reverter alteracoes
-sem identificar autoria e finalidade.
-
-Entre os arquivos anteriores estao:
-
-- `Dockerfile.mirror`
-- `HANDOFF.md`
-- `src/components/pipelines/deal-card.tsx`
-- `src/components/pipelines/deal-form.tsx`
-- `src/lib/whatsapp/inbound.ts`
-- `workers/whatsapp-mirror/index.mts`
-- migration de unicidade de conversa;
-- testes de nomes, LID/telefone e corrida de conversa;
-- `scripts/deploy-vercel-production.ps1`.
-
-Essas alteracoes corrigem problemas reais do Mirror e do funil. Preserva-las.
-
-## Validacao atual
-
-A validacao local mais recente, em 2026-07-29, apresentou:
-
-- `npm run typecheck`: passou;
-- `npm run lint -- --quiet`: passou sem erros, com 12 avisos preexistentes;
-- `npm test`: 76 arquivos e 661 testes passaram;
-- `npm run build`: passou, com 74 paginas estaticas geradas;
-- aviso do Next.js: convencao `middleware` depreciada em favor de `proxy`.
-
-Banco e producao tambem foram validados em 29/07/2026:
-
-- migration `20260728120000` aplicada e registrada no Supabase;
-- deployment final `dpl_9gvMAt9RVDAkLgHxUPbxdgbFXkDi` em estado `Ready`;
-- alias `https://dominacrm.vercel.app` confirmado;
-- `/` e `/login` responderam HTTP 200;
-- `/dashboard` e `/lead-intake` redirecionaram visitantes sem sessao;
-- `/api/lead-intake` respondeu HTTP 401 sem sessao;
-- nenhuma falha de runtime encontrada nos 30 minutos apos o deploy.
-
-### Landing comercial publicada em 29/07/2026
-
-A pagina publica foi reposicionada para abrir com o DOMINA Radar e a promessa
-de prospeccao continua, mantendo a oferta comercial transparente:
-
-- destaque principal para "Leads infinitos para prospectar";
-- contratacao direta pelo plano unico de R$ 79,90 por mes;
-- explicacao de que apenas lead novo, valido e com telefone consome credito;
-- fluxo Radar -> contato -> WhatsApp -> funil;
-- assinatura unica do DOMINA por R$ 79,90/mes;
-- pacotes Radar de 100 por R$ 19,90, 300 por R$ 49,90 e 1.000 por R$ 129,90.
-
-Publicacao canonica:
-
-- deployment `dpl_4f4bwt6UUan93H5kgG3FZLC6y9oh`;
-- status Vercel `Ready`;
-- alias oficial `https://dominacrm.vercel.app`;
-- titulo, H1 e preco confirmados no dominio oficial;
-- nenhuma falha de console ou overlay no navegador;
-- build local e build Vercel concluidos com 74 paginas.
-
-Para uma nova publicacao, executar:
-
-```powershell
-npm run typecheck
-npm run lint
-npm run test
-npm run build
-```
-
-Tambem executar testes visuais e funcionais de:
-
-- `/`
-- `/login`
-- `/dashboard`
-- `/radar`
-- `/inbox`
-- `/pipelines`
-- `/billing`
-- `/lead-intake`
-- checkout e retorno do Asaas.
-
-## Ordem segura de retomada
-
-1. Ler este handoff e `git status --short`.
-2. Nao fazer pull, reset, checkout ou restore destrutivo.
-3. Finalizar saldo, extrato, pacotes e limites do Radar.
-4. Finalizar tela de assinatura e interface de checkout Asaas.
-5. CONCLUIDO em 29/07: acesso confirmado ao projeto `fabricadementores`,
-   referencia `vjzoxwufoaubofcdkauh`, pelo perfil `Aprova Med`.
-6. CONCLUIDO em 29/07: migration validada integralmente com rollback no banco
-   remoto antes da aplicacao.
-7. Configurar Asaas sandbox e testar webhooks idempotentes.
-8. CONCLUIDO em 29/07: migration aplicada no Supabase e registrada como
-   `20260728120000`.
-9. Ativar flags primeiro numa conta de teste.
-10. Executar teste visual autenticado de `/dashboard` e `/lead-intake`.
-11. Fazer smoke test sem alterar a conta principal em producao.
-12. CONCLUIDO em 29/07: publicado pelo script canonico e validado em `Ready`.
-13. Ativar recursos em contas existentes de forma deliberada, nunca em massa.
-
-## Deploy Vercel - caminho obrigatorio
-
-Nunca executar `vercel deploy` diretamente deste checkout. O autor Git local
-pode ser `iacomexcelencia-rgb`, que nao pertence a equipe Vercel
-`OMaestrodaIA`, causando `Deployment Blocked`.
-
-Usar exclusivamente:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\deploy-vercel-production.ps1
-```
-
-O script:
-
-- valida projeto, equipe e IDs corretos;
-- cria copia temporaria sem `.git`;
-- exclui `.env`, logs, sessoes Mirror e artefatos;
-- publica no projeto `dominacrm`;
-- evita que o e-mail do commit local bloqueie a Vercel.
-
-Depois:
-
-- confirmar deployment `Ready`;
-- confirmar alias `https://dominacrm.vercel.app`;
-- executar smoke tests HTTP;
-- nao publicar o worker Mirror na Vercel.
-
-## Banco e segredos
-
-- Nao versionar `.env.local`.
-- Nao registrar `SUPABASE_SERVICE_ROLE_KEY`, `MIRROR_WORKER_SECRET`,
-  `ENCRYPTION_KEY`, chaves Google ou Asaas.
-- Antes de `supabase db push`, confirmar o projeto remoto
-  `fabricadementores`.
-- Fazer migrations aditivas; nao apagar tabelas antigas nesta fase.
-- As flags devem ser a fronteira de rollout e rollback.
-
-## Criterio de conclusao
-
-O reposicionamento so pode ser considerado concluido quando:
-
-- migration aplicada e validada;
-- novos cadastros nascem aguardando assinatura e sem creditos gratuitos;
-- ciclo ativo concede 20 sem acumulacao;
-- duplicados e telefones invalidos nao consomem;
-- pacote pago concede saldo uma unica vez;
-- quarto membro e bloqueado;
-- modulos antigos somem e APIs retornam indisponivel;
-- um funil cria oportunidade automaticamente;
-- varios funis criam uma unica pendencia;
-- classificacao individual e em lote e idempotente;
-- a conta principal e o Mirror atual continuam funcionando;
-- typecheck, lint, testes, build e smoke tests passam;
-- producao fica `Ready` no dominio oficial.
+1. Reconstruir a referência da versão em produção e organizar os diffs do checkout por frente. Registrar commit ou manifesto e alvo de cada publicação web, banco e worker.
+2. Conferir no banco de produção as migrações de sessão e de seletor global. Validar com Admin Global, uma conta gerenciada e duas contas comuns. Revisar escopo das RPCs, APIs e mídia privada.
+3. Fechar a especificação do consentimento e tickets. Definir papel que pode autorizar, efeito da revogação, campos de auditoria e exceção de gerenciadas. Validar do switch até o log e a resolução do ticket.
+4. Atualizar o mapa operacional dos clientes gerenciados e verificar alertas da Fabi, canal ativo, falhas e backups. Depois, priorizar sinais adicionais de IA com revisão humana.
+5. Retomar os gates do Avançado por empresa, incluindo OAuth, propostas e Asaas Sandbox. Acompanhar a diferença entre condições comerciais históricas e checkout vigente.
+
+**Registro de entregas.** Para cada release, anote data, escopo, empresa, ambiente, commit ou manifesto, migration quando houver, verificação real e caminho de retorno. Uma mudança documentada no checkout pode ter um estado diferente no banco, no worker e no app publicado.
+
+**Histórico.** O handoff anterior foi preservado para consulta histórica. Consulte também os runbooks associados a cada módulo ao longo deste documento. [Handoff de julho de 2026](docs/handoff-historico-2026-07-29.md)

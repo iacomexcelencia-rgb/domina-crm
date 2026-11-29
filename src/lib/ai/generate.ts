@@ -2,6 +2,7 @@ import { AiError, type AiConfig, type ChatMessage, type GenerateResult } from '.
 import { HANDOFF_SENTINEL, aiRequestTimeoutMs } from './defaults'
 import { generateOpenAi } from './providers/openai'
 import { generateAnthropic } from './providers/anthropic'
+import { generateCompatible } from './providers/compatible'
 
 export interface GenerateArgs {
   config: AiConfig
@@ -9,6 +10,8 @@ export interface GenerateArgs {
   systemPrompt: string
   /** Recent conversation turns, oldest first. */
   messages: ChatMessage[]
+  responseFormat?: 'json'
+  responseSchema?: Record<string, unknown>
 }
 
 /**
@@ -25,6 +28,10 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
     systemPrompt,
     messages,
     timeoutMs,
+    ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {}),
+    ...(config.usageTag ? { usageTag: config.usageTag } : {}),
+    ...(args.responseFormat ? { responseFormat: args.responseFormat } : {}),
+    ...(args.responseSchema ? { responseSchema: args.responseSchema } : {}),
   }
 
   let raw: string
@@ -34,6 +41,10 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
       break
     case 'anthropic':
       raw = await generateAnthropic(providerArgs)
+      break
+    case 'groq':
+    case 'openrouter':
+      raw = await generateCompatible(config.provider, providerArgs)
       break
     default:
       throw new AiError(`Unsupported AI provider: ${config.provider}`, {

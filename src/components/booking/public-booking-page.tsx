@@ -140,10 +140,10 @@ export function PublicBookingPage({ token }: { token: string }) {
     return (
       <BookingShell>
         <div className="mx-auto max-w-xl py-10 text-center sm:py-20">
-          <div className="mx-auto flex size-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+          <div className="mx-auto flex size-16 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300">
             <Check className="size-8" />
           </div>
-          <p className="mt-6 text-xs font-semibold tracking-[0.24em] text-emerald-400 uppercase">
+          <p className="mt-6 text-xs font-semibold tracking-[0.24em] text-emerald-800 dark:text-emerald-300 uppercase">
             Agendamento confirmado
           </p>
           <h1 className="font-heading mt-3 text-3xl font-bold sm:text-4xl">
@@ -167,11 +167,11 @@ export function PublicBookingPage({ token }: { token: string }) {
   return (
     <BookingShell>
       <div className="grid gap-8 lg:grid-cols-[0.78fr_1.22fr]">
-        <aside className="rounded-3xl border border-white/10 bg-white/[0.045] p-6 sm:p-8">
-          <div className="flex size-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-300">
+        <aside className="rounded-3xl glass-panel border border-border p-6 sm:p-8">
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-800 dark:text-blue-300">
             <CalendarDays className="size-6" />
           </div>
-          <p className="mt-8 text-xs font-semibold tracking-[0.22em] text-blue-300 uppercase">
+          <p className="mt-8 text-xs font-semibold tracking-[0.22em] text-blue-800 dark:text-blue-300 uppercase">
             DOMINA Agenda
           </p>
           <h1 className="font-heading mt-3 text-3xl font-bold tracking-tight sm:text-4xl">
@@ -184,21 +184,21 @@ export function PublicBookingPage({ token }: { token: string }) {
           ) : null}
           <div className="mt-8 space-y-4 text-sm">
             <div className="flex items-center gap-3">
-              <Clock3 className="size-4 text-amber-300" />{' '}
+              <Clock3 className="size-4 text-amber-800 dark:text-amber-300" />{' '}
               {bookingType?.durationMinutes ?? '—'} minutos
             </div>
             <div className="flex items-center gap-3">
-              <Globe2 className="size-4 text-amber-300" />{' '}
+              <Globe2 className="size-4 text-amber-800 dark:text-amber-300" />{' '}
               {bookingType?.timezone ?? 'Fuso local'}
             </div>
             <div className="text-muted-foreground flex items-center gap-3">
-              <ShieldCheck className="size-4 text-amber-300" /> Seus dados ficam
+              <ShieldCheck className="size-4 text-amber-800 dark:text-amber-300" /> Seus dados ficam
               protegidos
             </div>
           </div>
         </aside>
 
-        <main className="rounded-3xl border border-white/10 bg-white/[0.06] p-5 shadow-2xl shadow-blue-950/30 sm:p-8">
+        <main className="rounded-3xl glass-panel border border-border p-5 shadow-2xl shadow-blue-950/30 sm:p-8">
           <div className="flex items-center justify-between gap-3">
             <Button
               variant="ghost"
@@ -243,7 +243,7 @@ export function PublicBookingPage({ token }: { token: string }) {
                   key={slot.start}
                   type="button"
                   onClick={() => setSelected(slot)}
-                  className={`rounded-xl border px-3 py-3 text-sm font-semibold transition ${selected?.start === slot.start ? 'border-blue-400 bg-blue-500 text-white shadow-lg shadow-blue-950/30' : 'border-white/10 bg-white/5 hover:border-blue-400/50 hover:bg-blue-500/10'}`}
+                  className={`rounded-xl border px-3 py-3 text-sm font-semibold transition ${selected?.start === slot.start ? 'border-blue-400 bg-blue-700 text-white shadow-lg shadow-blue-950/30' : 'border-border bg-card hover:border-blue-400/50 hover:bg-blue-500/10'}`}
                 >
                   {slot.label}
                 </button>
@@ -293,14 +293,14 @@ export function PublicBookingPage({ token }: { token: string }) {
                   }
                 />
               </label>
-              {error ? <p className="text-sm text-red-400">{error}</p> : null}
+              {error ? <p className="text-sm text-red-700 dark:text-red-300">{error}</p> : null}
               <Button className="mt-1 h-11" disabled={saving} type="submit">
                 {saving ? <LoaderCircle className="animate-spin" /> : <Check />}{' '}
                 Confirmar {selected.label}
               </Button>
             </form>
           ) : error ? (
-            <p className="mt-6 text-center text-sm text-red-400">{error}</p>
+            <p className="mt-6 text-center text-sm text-red-700 dark:text-red-300">{error}</p>
           ) : null}
         </main>
       </div>
@@ -339,7 +339,7 @@ function Field({
 
 function BookingShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#071126] text-white">
+    <div className="relative min-h-screen overflow-hidden glass-canvas text-foreground">
       <div className="pointer-events-none absolute -top-48 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-blue-600/20 blur-3xl" />
       <div className="pointer-events-none absolute right-0 bottom-0 size-80 rounded-full bg-amber-400/10 blur-3xl" />
       <div className="relative mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-12">

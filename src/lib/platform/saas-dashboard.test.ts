@@ -21,6 +21,22 @@ describe('buildSaasDashboard', () => {
           created_at: '2026-01-01T12:00:00.000Z',
           billing_status: 'lifetime',
         },
+        {
+          id: 'moving',
+          name: 'Moving',
+          created_at: '2026-09-09T12:00:00.000Z',
+          billing_status: 'active',
+          max_whatsapp_connections: 4,
+          managed_monthly_fee_cents: 150_000,
+        },
+        {
+          id: 'paused',
+          name: 'Contrato encerrado',
+          created_at: '2026-09-01T12:00:00.000Z',
+          billing_status: 'active',
+          subscription_ends_at: '2026-09-10T00:00:00.000Z',
+          managed_monthly_fee_cents: 150_000,
+        },
       ],
       billingOrders: [
         {
@@ -41,9 +57,11 @@ describe('buildSaasDashboard', () => {
       whatsapp: [],
     });
 
-    expect(dashboard.metrics.mrrCents).toBe(9_980);
+    expect(dashboard.metrics.mrrCents).toBe(159_980);
+    expect(dashboard.metrics.managedMrrCents).toBe(150_000);
+    expect(dashboard.metrics.managedActiveAccounts).toBe(1);
     expect(dashboard.metrics.revenueCents).toBe(9_980);
-    expect(dashboard.metrics.activeSubscribers).toBe(1);
+    expect(dashboard.metrics.activeSubscribers).toBe(2);
     expect(dashboard.metrics.lifetimeAccounts).toBe(1);
   });
 

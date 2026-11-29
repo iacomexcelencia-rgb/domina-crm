@@ -194,3 +194,41 @@ describe('generateReply — Anthropic', () => {
     expect(body.messages).toHaveLength(1)
   })
 })
+
+describe.each([
+  ['groq', 'https://api.groq.com/openai/v1/chat/completions'],
+  ['openrouter', 'https://openrouter.ai/api/v1/chat/completions'],
+] as const)('generateReply — %s', (provider, endpoint) => {
+  it('uses the account key only at the fixed provider endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      okResponse({ choices: [{ message: { content: 'Claro, posso ajudar.' } }] }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await generateReply({
+      config: config({ provider, model: provider === 'groq' ? 'openai/gpt-oss-20b' : 'openrouter/free' }),
+      systemPrompt: 'Apenas ingressos',
+      messages: [{ role: 'user', content: 'Quero um ingresso' }],
+    })
+
+    expect(result).toEqual({ text: 'Claro, posso ajudar.', handoff: false })
+    const [url, options] = fetchMock.mock.calls[0]
+    expect(url).toBe(endpoint)
+    expect(options.headers.Authorization).toBe('Bearer sk-test')
+    const body = JSON.parse(options.body)
+    expect(body.messages[0]).toEqual({ role: 'system', content: 'Apenas ingressos' })
+    expect(body.max_completion_tokens).toBe(1024)
+    if (provider === 'groq') expect(body.reasoning_effort).toBe('low')
+  })
+
+  it('maps rate limits to a typed error', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      errResponse(429, { error: { message: 'Too many requests' } }),
+    ))
+    await expect(generateReply({
+      config: config({ provider }),
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'Oi' }],
+    })).rejects.toMatchObject({ code: 'rate_limited' })
+  })
+})

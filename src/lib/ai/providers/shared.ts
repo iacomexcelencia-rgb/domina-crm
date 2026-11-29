@@ -11,6 +11,10 @@ export interface ProviderArgs {
   messages: ChatMessage[]
   timeoutMs: number
   maxOutputTokens?: number
+  responseFormat?: 'json'
+  responseSchema?: Record<string, unknown>
+  reasoningEffort?: 'low'
+  usageTag?: string
 }
 
 /** Map a fetch rejection (timeout / DNS / offline) to a typed AiError. */
@@ -64,7 +68,16 @@ export async function providerHttpError(
     // Surface an auth failure as 401 so the settings "Test key" button
     // can show "invalid key"; everything else is an upstream 502.
     status: code === 'invalid_key' ? 401 : 502,
+    ...(code === 'rate_limited' ? { retryAfterMs: providerRetryAfter(res.headers?.get('retry-after') ?? null) } : {}),
   })
+}
+
+/** HTTP Retry-After is seconds or an HTTP date; never sleep in a serverless request. */
+export function providerRetryAfter(value: string | null, now = Date.now()): number {
+  if (!value?.trim()) return 60_000
+  const seconds = Number(value)
+  const delay = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : Date.parse(value) - now
+  return Number.isFinite(delay) && delay >= 0 ? Math.min(86_400_000, Math.max(1000, Math.ceil(delay))) : 60_000
 }
 
 /**

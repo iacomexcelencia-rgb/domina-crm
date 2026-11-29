@@ -8,11 +8,14 @@ import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
 import { PreviewModuleComingSoon } from '@/components/preview/preview-module-coming-soon';
 import { ManagedAiSettings } from '@/components/agents/managed-ai-settings';
+import { Ss27OperationPanel } from '@/components/agents/ss27-operation-panel';
+import { FabiSimulator } from '@/components/agents/fabi-simulator';
 
-type Tab = 'playground' | 'setup' | 'managed';
+type Tab = 'fabi' | 'playground' | 'setup' | 'managed';
 
 export default function AgentsPage() {
-  const { hasAdvancedFeature, profileLoading } = useAuth();
+  const { hasAdvancedFeature, profileLoading, accountId } = useAuth();
+  const hasFabi = accountId === '871ea986-9d9b-4d7b-a0f8-da44687a1de3';
   const hasAccess = hasAdvancedFeature('agents');
   const hasManagedAi = hasAdvancedFeature('crm_ai');
   const [tab, setTab] = useState<Tab>('playground');
@@ -26,7 +29,7 @@ export default function AgentsPage() {
       try {
         const res = await fetch('/api/ai/config');
         const data = await res.json().catch(() => ({}));
-        if (!cancelled) setTab(data?.configured ? 'playground' : 'setup');
+        if (!cancelled) setTab(data?.configured ? (hasFabi ? 'fabi' : 'playground') : 'setup');
       } catch {
         if (!cancelled) setTab('setup');
       } finally {
@@ -36,7 +39,7 @@ export default function AgentsPage() {
     return () => {
       cancelled = true;
     };
-  }, [profileLoading, hasAccess]);
+  }, [profileLoading, hasAccess, hasFabi]);
 
   if (profileLoading) {
     return null;
@@ -59,6 +62,8 @@ export default function AgentsPage() {
         simulação e depois use nas respostas aos clientes.
       </p>
 
+      <Ss27OperationPanel />
+
       {decided && (
         <Tabs
           value={tab}
@@ -66,8 +71,9 @@ export default function AgentsPage() {
           className="mt-6"
         >
           <TabsList>
+            {hasFabi && <TabsTrigger value="fabi"><Bot className="mr-1.5 h-4 w-4" /> Simulador da Fabi</TabsTrigger>}
             <TabsTrigger value="playground">
-              <Sparkles className="mr-1.5 h-4 w-4" /> Simulador
+              <Sparkles className="mr-1.5 h-4 w-4" /> Assistente geral
             </TabsTrigger>
             <TabsTrigger value="setup">
               <Settings2 className="mr-1.5 h-4 w-4" /> Configuração
@@ -78,6 +84,8 @@ export default function AgentsPage() {
               </TabsTrigger>
             )}
           </TabsList>
+
+          {hasFabi && <TabsContent value="fabi" className="mt-4"><FabiSimulator /></TabsContent>}
 
           <TabsContent value="playground" className="mt-4">
             <AiPlayground onGoToSetup={() => setTab('setup')} />

@@ -35,8 +35,10 @@ describe('signed public tokens', () => {
     expect(() => verifySignedToken(token, 'booking_manage')).toThrow(
       'Invalid token purpose'
     );
+    const [body, signature] = token.split('.');
+    const tamperedSignature = `${signature[0] === 'A' ? 'B' : 'A'}${signature.slice(1)}`;
     expect(() =>
-      verifySignedToken(`${token.slice(0, -1)}x`, 'booking_type')
+      verifySignedToken(`${body}.${tamperedSignature}`, 'booking_type')
     ).toThrow('Invalid signed token');
   });
 

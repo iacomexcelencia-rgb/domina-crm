@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$StageOnly)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -11,6 +11,9 @@ $expectedOrgId = 'team_HUL6LZMLyz7jD2pPXif40Rgr'
 $expectedProjectName = 'dominacrm'
 $expectedTeamSlug = 'omaestrodaias-projects'
 $expectedProductionUrl = 'https://dominacrm.vercel.app'
+$knownHomologationProjectId = 'prj_NagfVHHK2UMvDQ8AmmrYgFx6j2xL'
+$knownHomologationProjectName = 'domina-crm-homologacao'
+$productionLinkPath = Join-Path $PSScriptRoot 'vercel-production-project.json'
 
 if (-not (Test-Path -LiteralPath $vercelConfigPath)) {
   throw 'O projeto nao esta vinculado a Vercel: .vercel/project.json nao foi encontrado.'
@@ -18,11 +21,22 @@ if (-not (Test-Path -LiteralPath $vercelConfigPath)) {
 
 $vercelConfig = Get-Content -LiteralPath $vercelConfigPath -Raw | ConvertFrom-Json
 if (
-  $vercelConfig.projectId -ne $expectedProjectId -or
   $vercelConfig.orgId -ne $expectedOrgId -or
-  $vercelConfig.projectName -ne $expectedProjectName
+  -not (
+    ($vercelConfig.projectId -eq $expectedProjectId -and $vercelConfig.projectName -eq $expectedProjectName) -or
+    ($vercelConfig.projectId -eq $knownHomologationProjectId -and $vercelConfig.projectName -eq $knownHomologationProjectName)
+  )
 ) {
-  throw "Vinculo Vercel inesperado. Esperado: equipe OMaestrodaIA, projeto $expectedProjectName."
+  throw 'Vinculo Vercel local inesperado. Somente DOMINA produção ou homologação da mesma equipe são aceitos.'
+}
+
+$productionLink = Get-Content -LiteralPath $productionLinkPath -Raw | ConvertFrom-Json
+if (
+  $productionLink.projectId -ne $expectedProjectId -or
+  $productionLink.orgId -ne $expectedOrgId -or
+  $productionLink.projectName -ne $expectedProjectName
+) {
+  throw 'Vínculo de produção inválido; deploy interrompido.'
 }
 
 $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ("domina-vercel-deploy-" + [guid]::NewGuid().ToString('N'))
@@ -41,6 +55,9 @@ try {
     '.local-imports',
     '.superpowers',
     '.codex-deploy',
+    '.recovery',
+    '.vitest-temp',
+    'artifacts',
     'workers'
   )
 
@@ -69,15 +86,28 @@ try {
   }
 
   New-Item -ItemType Directory -Path $stageVercelPath -Force | Out-Null
-  Copy-Item -LiteralPath $vercelConfigPath -Destination (Join-Path $stageVercelPath 'project.json') -Force
+  Copy-Item -LiteralPath $productionLinkPath -Destination (Join-Path $stageVercelPath 'project.json') -Force
 
-  Write-Host "Publicando $expectedProjectName na equipe OMaestrodaIA..."
-  & npx.cmd vercel@latest deploy --prod --yes --scope $expectedTeamSlug --cwd $stageRoot
+  # Fingerprint the exact staged source, including existing uncommitted work.
+  # Only paths + hashes are retained; environment files and backups are excluded above.
+  $releaseFiles = Get-ChildItem -LiteralPath $stageRoot -File -Recurse | Sort-Object FullName | ForEach-Object {
+    [ordered]@{ path = [IO.Path]::GetRelativePath($stageRoot, $_.FullName); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+  }
+  $releaseJson = $releaseFiles | ConvertTo-Json -Compress
+  $sourceDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($releaseJson))).ToLowerInvariant()
+  $releaseDir = Join-Path $projectRoot 'artifacts\releases'
+  New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $releaseDir "$sourceDigest.json"), $releaseJson)
+  Write-Host "Publicando $expectedProjectName na equipe OMaestrodaIA... Fonte: $sourceDigest"
+  $deployArgs = @('vercel@latest', 'deploy', '--prod', '--yes', '--scope', $expectedTeamSlug, '--cwd', $stageRoot, '--meta', "localSourceHash=$sourceDigest")
+  if ($StageOnly) { $deployArgs += '--skip-domain' }
+  & npx.cmd @deployArgs
   if ($LASTEXITCODE -ne 0) {
     throw "A Vercel recusou o deploy. Codigo de saida: $LASTEXITCODE."
   }
 
-  Write-Host "Deploy concluido. URL oficial: $expectedProductionUrl"
+  if ($StageOnly) { Write-Host 'Build de produção preparado sem trocar o domínio. Verifique antes de promover.' }
+  else { Write-Host "Deploy concluido. URL oficial: $expectedProductionUrl" }
 }
 finally {
   $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())

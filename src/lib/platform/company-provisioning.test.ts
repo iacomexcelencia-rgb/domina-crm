@@ -26,6 +26,7 @@ function gateway(
     renameOwnedAccount: vi
       .fn()
       .mockResolvedValue({ id: "account-new", name: "JC Distribuidora" }),
+    activateManagedPlan: vi.fn().mockResolvedValue(undefined),
     deleteOwnedAccount: vi.fn().mockResolvedValue(undefined),
     deleteUser: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -70,6 +71,20 @@ describe("parseCreateCompanyAccountInput", () => {
 });
 
 describe("provisionCompanyAccount", () => {
+  it("activates an Operation 360 contract on the newly provisioned account", async () => {
+    const adapter = gateway();
+    const input = parseCreateCompanyAccountInput({
+      ...validInput,
+      plan: "operation_360",
+      managedProductName: "  Clube de Negócios  ",
+    });
+    await provisionCompanyAccount(adapter, input);
+    expect(adapter.activateManagedPlan).toHaveBeenCalledWith({
+      accountId: "account-new",
+      ownerUserId: "user-new",
+      productName: "Clube de Negócios",
+    });
+  });
   it("creates an owner and renames only the account bootstrapped for that user", async () => {
     const adapter = gateway();
     const input = parseCreateCompanyAccountInput(validInput);

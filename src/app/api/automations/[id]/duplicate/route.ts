@@ -14,7 +14,7 @@ export async function POST(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const admin = supabaseAdmin()
-  const { data: original, error: origErr } = await admin
+  const { data: original, error: origErr } = await supabase
     .from('automations')
     .select('*')
     .eq('id', id)
@@ -49,7 +49,7 @@ export async function POST(
     .order('position', { ascending: true })
 
   if (steps && steps.length > 0) {
-    // Re-map parent_step_id: build old→new id map first so the second
+    // Re-map parent_step_id: build oldâ†’new id map first so the second
     // pass inserts rows with correct parent references.
     const idMap = new Map<string, string>()
     const uid = () =>

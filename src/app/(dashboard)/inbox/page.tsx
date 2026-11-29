@@ -16,26 +16,29 @@ import type {
 import { useRealtime } from '@/hooks/use-realtime';
 import { ConversationList } from '@/components/inbox/conversation-list';
 import { MessageThread } from '@/components/inbox/message-thread';
-import { ContactSidebar } from '@/components/inbox/contact-sidebar';
+import { Lead360Dialog } from '@/components/contacts/contact-detail-view';
 import { GroupsWorkspace } from '@/components/inbox/groups-workspace';
 import { MessageSquare, UsersRound, WifiOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/hooks/use-auth';
-
-// Remembers the agent's show/hide choice for the desktop contact panel
-// across reloads and sessions (device-scoped, like the theme prefs).
-const CONTACT_PANEL_STORAGE_KEY = 'domina-crm:inbox:contact-panel-open';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
+import { mirrorTrafficOverridesStaleStatus } from '@/lib/whatsapp/connection-activity';
+import { UUID } from '@/lib/auth/company-context';
 
 export default function InboxPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { account, accountId } = useAuth();
+  const designPilot = OFFICIAL_DESIGN;
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
    * dashboard's recent-conversations list so the right thread opens
    * automatically instead of showing the empty center panel.
    */
   const deepLinkConvId = searchParams.get('c');
+  const [initialConversationId] = useState(() =>
+    deepLinkConvId && UUID.test(deepLinkConvId) ? deepLinkConvId : null
+  );
   const inboxView =
     searchParams.get('view') === 'groups' ? 'groups' : 'conversations';
 
@@ -59,35 +62,8 @@ export default function InboxPage() {
    */
   const [resyncToken, setResyncToken] = useState(0);
 
-  /**
-   * Whether the desktop contact sidebar (tags / deals / notes) is shown.
-   * Defaults to `true` (the historical behaviour) and is restored from
-   * localStorage after mount. We deliberately do NOT read localStorage in
-   * the initializer: the server renders with `true`, so reading a stored
-   * `false` synchronously would produce a hydration mismatch. The effect
-   * below reconciles to the stored value right after mount instead.
-   */
-  const [contactPanelOpen, setContactPanelOpen] = useState(true);
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(CONTACT_PANEL_STORAGE_KEY);
-      if (stored !== null) setContactPanelOpen(stored === 'true');
-    } catch {
-      // localStorage can throw in private-browsing / sandboxed contexts.
-    }
-  }, []);
-
-  const handleToggleContactPanel = useCallback(() => {
-    setContactPanelOpen((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(CONTACT_PANEL_STORAGE_KEY, String(next));
-      } catch {
-        // Persistence is best-effort; ignore storage failures.
-      }
-      return next;
-    });
-  }, []);
+  const [lead360Open, setLead360Open] = useState(false);
+  const openLead360 = useCallback(() => setLead360Open(true), []);
 
   // Fire the deep-link auto-select exactly once per URL — subsequent
   // list refreshes (realtime, manual refetch) must not snap the user
@@ -171,39 +147,78 @@ export default function InboxPage() {
     }
   }, []);
 
-  // Check WhatsApp connection status on mount
+  // Refresh connection state while the inbox is open. A message can remain
+  // visible after the Mirror disconnects, and QR pairing can finish without
+  // this page being reloaded.
   useEffect(() => {
+    if (!accountId) return;
+    let cancelled = false;
     const checkConnection = async () => {
       const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-
-      if (!user) return;
-
-      // Resolve account_id via the profile: teammates share every WhatsApp
-      // channel configured for the workspace.
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('account_id')
-        .eq('user_id', user.id)
-        .maybeSingle();
-      const accountId = profile?.account_id as string | undefined;
-      if (!accountId) {
-        setWhatsappConnected(false);
-        setWhatsappMirrorMode(false);
-        return;
-      }
-
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('whatsapp_config')
-        .select('status, provider, provider_mode')
+        .select('id, status, provider, provider_mode, provider_status, provider_desired_state, provider_updated_at, provider_worker_heartbeat_at')
         .eq('account_id', accountId);
+      if (cancelled || error) return;
+      const now = Date.now();
+      let connected = false;
+      for (const connection of data ?? []) {
+        const mirror =
+          connection.provider === 'baileys' ||
+          connection.provider_mode === 'mirror';
+        if (!mirror && connection.status === 'connected') {
+          connected = true;
+          break;
+        }
+        if (!mirror) continue;
 
-      setWhatsappConnected(
-        Boolean(data?.some((connection) => connection.status === 'connected'))
-      );
+        const heartbeat = connection.provider_worker_heartbeat_at
+          ? Date.parse(connection.provider_worker_heartbeat_at)
+          : NaN;
+        const workerFresh =
+          Number.isFinite(heartbeat) &&
+          heartbeat <= now &&
+          now - heartbeat < 120_000;
+        if (
+          connection.status === 'connected' &&
+          connection.provider_status === 'connected' &&
+          workerFresh
+        ) {
+          connected = true;
+          break;
+        }
+
+        // A QR timeout can leave the persisted status at `error` even after
+        // the same Mirror channel resumes exchanging messages. Only override
+        // the older status when the worker is alive and this channel has newer
+        // traffic; a subsequent disconnect will supersede that evidence.
+        if (
+          !workerFresh ||
+          connection.provider_desired_state !== 'connected' ||
+          !connection.provider_updated_at
+        ) continue;
+        const { data: activity, error: activityError } = await supabase
+          .from('conversations')
+          .select('last_message_at')
+          .eq('whatsapp_config_id', connection.id)
+          .gt('last_message_at', connection.provider_updated_at)
+          .order('last_message_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (
+          !activityError &&
+          mirrorTrafficOverridesStaleStatus(
+            connection,
+            activity?.last_message_at ?? null,
+            now,
+          )
+        ) {
+          connected = true;
+          break;
+        }
+      }
+      if (cancelled) return;
+      setWhatsappConnected(connected);
       setWhatsappMirrorMode(
         Boolean(
           data?.some(
@@ -215,8 +230,20 @@ export default function InboxPage() {
       );
     };
 
-    checkConnection();
-  }, []);
+    void checkConnection();
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void checkConnection();
+    }, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkConnection();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [accountId]);
 
   // Handle realtime message events
   const handleMessageEvent = useCallback(
@@ -510,6 +537,7 @@ export default function InboxPage() {
       // when conversationId changes — so messages would stay empty until
       // the user navigated away and back. Bail out early instead.
       if (activeConversation?.id === conv.id) return;
+      setLead360Open(false);
       setActiveConversation(conv);
       setActiveContact(conv.contact ?? null);
       setMessages([]);
@@ -547,6 +575,7 @@ export default function InboxPage() {
   // back. Also clears the ?c= param so a refresh lands on the list
   // instead of re-opening the thread the user just backed out of.
   const handleCloseConversation = useCallback(() => {
+    setLead360Open(false);
     setActiveConversation(null);
     setActiveContact(null);
     setMessages([]);
@@ -626,15 +655,19 @@ export default function InboxPage() {
   const hasActiveConv = !!activeConversation;
 
   return (
-    <div className="nova:-m-2 nova:h-[calc(100vh-5.5rem)] nova:rounded-[1.4rem] nova:border nova:border-border/70 nova:bg-card/65 nova:shadow-[var(--nova-shadow-lg)] nova:backdrop-blur-xl sm:nova:-m-3 -m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
+    <div className={cn(
+      designPilot
+        ? 'domina-inbox flex h-full min-h-0 flex-col overflow-hidden bg-card'
+        : 'nova:-m-2 nova:h-[calc(100vh-5.5rem)] nova:rounded-[1.4rem] nova:border nova:border-border/70 nova:bg-card/65 nova:shadow-[var(--nova-shadow-lg)] nova:backdrop-blur-xl sm:nova:-m-3 -m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6'
+    )}>
       {/* WhatsApp connection banner — in the flex column, not absolute,
           so it pushes the panels down instead of overlapping them. */}
       {whatsappConnected === false && (
         <div className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
           <WifiOff className="h-4 w-4 text-amber-400" />
           <p className="text-xs text-amber-400">
-            WhatsApp® não está conectado. Acesse Configurações para conectar sua
-            conta.
+            O WhatsApp não está conectado agora. As mensagens anteriores continuam
+            visíveis; confira a conexão em Configurações.
           </p>
         </div>
       )}
@@ -648,7 +681,9 @@ export default function InboxPage() {
         </div>
       )}
 
-      <div className="bg-card flex shrink-0 items-center gap-1 border-b px-3 py-2">
+      <div className="inbox-masthead flex shrink-0 items-center justify-between gap-2">
+        <div><p className="lead-eyebrow">Atendimento</p><h1 className="text-xl font-semibold tracking-tight">Central de conversas</h1></div>
+        <nav aria-label="Tipo de atendimento" className="flex items-center gap-1">
         <button
           onClick={() => router.replace('/inbox')}
           className={cn(
@@ -673,23 +708,29 @@ export default function InboxPage() {
             <UsersRound className="h-4 w-4" /> Grupos
           </button>
         )}
+        </nav>
       </div>
 
       {inboxView === 'groups' ? (
         <GroupsWorkspace />
       ) : (
-        <div className="nova:bg-background/20 flex flex-1 overflow-hidden">
+        <div className="inbox-workspace flex min-h-0 flex-1 overflow-hidden">
           {/* Left panel: Conversation list.
             Hidden on mobile when a conversation is selected so the
             thread can occupy the full width. Always visible on lg+. */}
           <div
             className={cn(
-              'flex h-full flex-1 lg:flex-none',
-              hasActiveConv ? 'hidden lg:flex' : 'flex'
+              'h-full',
+              designPilot ? 'min-w-0 flex-1 md:w-[min(32%,23rem)] md:flex-none' : 'flex-1 lg:flex-none',
+              hasActiveConv
+                ? designPilot ? 'hidden md:flex' : 'hidden lg:flex'
+                : 'flex'
             )}
           >
             <ConversationList
+              designPilot={designPilot}
               activeConversationId={activeConversation?.id ?? null}
+              initialConversationId={initialConversationId}
               onSelect={handleSelectConversation}
               conversations={conversations}
               onConversationsLoaded={handleConversationsLoaded}
@@ -709,11 +750,14 @@ export default function InboxPage() {
             on the right. Issue #165. */}
           <div
             className={cn(
-              'flex h-full min-w-0 flex-1 lg:flex',
-              hasActiveConv ? 'flex' : 'hidden lg:flex'
+              'h-full min-w-0 flex-1',
+              hasActiveConv
+                ? 'flex'
+                : designPilot ? 'hidden md:flex' : 'hidden lg:flex'
             )}
           >
             <MessageThread
+              designPilot={designPilot}
               conversation={activeConversation}
               contact={activeContact}
               messages={messages}
@@ -725,27 +769,18 @@ export default function InboxPage() {
               onBack={handleCloseConversation}
               resyncToken={resyncToken}
               onRefresh={handleManualRefresh}
-              contactPanelOpen={contactPanelOpen}
-              onToggleContactPanel={handleToggleContactPanel}
+              contactPanelOpen={lead360Open}
+              onToggleContactPanel={openLead360}
               mirrorReadOnly={whatsappMirrorReadOnly}
               mirrorMode={whatsappMirrorMode}
             />
           </div>
 
-          {/* Right panel: Contact sidebar — desktop only, and only when the
-            agent hasn't collapsed it via the thread-header toggle (#258).
-            On mobile it's always hidden (the `lg:block` below), so the
-            toggle — which is itself desktop-only — never affects it. */}
-          {contactPanelOpen && (
-            <div className="hidden lg:block">
-              <ContactSidebar
-                contact={activeContact}
-                conversationId={activeConversation?.id ?? null}
-              />
-            </div>
-          )}
         </div>
       )}
+      {activeConversation && <Lead360Dialog open={lead360Open} onOpenChange={setLead360Open}
+        contactId={activeConversation.contact_id} conversationId={activeConversation.id}
+        disableSend={whatsappMirrorReadOnly} onUpdated={handleManualRefresh} />}
     </div>
   );
 }

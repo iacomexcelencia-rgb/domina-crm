@@ -101,7 +101,8 @@ export async function upsertWhatsAppGroups(groups: NormalizedWhatsAppGroup[]) {
 }
 
 export async function handleNormalizedGroupMessage(
-  message: NormalizedWhatsAppGroupMessage
+  message: NormalizedWhatsAppGroupMessage,
+  receipt?: { eventId: string; workerId: string },
 ): Promise<'stored' | 'disabled' | 'duplicate'> {
   const group = await upsertWhatsAppGroup(message);
   if (!group.is_enabled) return 'disabled';
@@ -114,6 +115,14 @@ export async function handleNormalizedGroupMessage(
   const createdAt = normalizeProviderTimestamp(message.timestamp);
   const senderType =
     message.direction === 'phone_outbound' ? 'agent' : 'participant';
+  if (receipt) {
+    const { data, error } = await supabaseAdmin().rpc('persist_mirror_group_message', {
+      p_event_id:receipt.eventId,p_worker_id:receipt.workerId,p_group_id:group.id,
+      p_message:{ sender_type:senderType,content_type:contentType,content_text:message.text?.trim() || null,created_at:createdAt },
+    });
+    if (error || !data) throw error ?? new Error('Group persistence failed');
+    return data as 'stored' | 'disabled' | 'duplicate';
+  }
 
   const { error } = await supabaseAdmin()
     .from('whatsapp_group_messages')

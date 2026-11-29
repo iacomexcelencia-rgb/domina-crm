@@ -335,7 +335,7 @@ export function GoogleIntegrationsWorkspace() {
 
   return (
     <div className="space-y-6">
-      <header className="relative overflow-hidden rounded-3xl border border-white/10 bg-[linear-gradient(125deg,oklch(0.15_0.065_263),oklch(0.25_0.12_264))] px-6 py-7 text-white shadow-[0_28px_80px_-46px_oklch(0.08_0.06_263/0.9)] sm:px-8">
+      <header className="relative overflow-hidden rounded-3xl border border-white/10 glass-feature px-6 py-7 text-white shadow-[0_28px_80px_-46px_oklch(0.08_0.06_263/0.9)] sm:px-8">
         <div className="pointer-events-none absolute -top-24 -right-20 size-64 rounded-full border border-white/10 shadow-[0_0_90px_oklch(0.62_0.22_264/0.24)]" />
         <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div>

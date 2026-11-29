@@ -1,6 +1,12 @@
 import { runAutomationsForTrigger } from '@/lib/automations/engine';
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply';
+import { handleEventSalesInbound } from '@/lib/event-sales/inbound';
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
+import {
+  isPaidTrafficFirstInbound,
+  PAID_TRAFFIC_TAG,
+  tagContactOrigin,
+} from '@/lib/contacts/origin-tags';
 import { dispatchInboundToFlows } from '@/lib/flows/engine';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { processFirstInboundLead } from '@/lib/lead-intake/process-first-inbound';
@@ -64,7 +70,8 @@ interface ContactOutcome {
 }
 
 export async function handleNormalizedInboundMessage(
-  message: NormalizedInboundMessage
+  message: NormalizedInboundMessage,
+  receipt?: { eventId: string; workerId: string; step: (name: string, task: () => Promise<unknown>) => Promise<void> },
 ): Promise<void> {
   const senderPhone = normalizePhone(message.from);
   if (!senderPhone) return;
@@ -79,7 +86,10 @@ export async function handleNormalizedInboundMessage(
       providerAccountName: message.providerAccountName,
     }
   );
-  if (!contactOutcome) return;
+  if (!contactOutcome) {
+    if (receipt) throw new Error('Contact persistence failed');
+    return;
+  }
   const contactRecord = contactOutcome.contact;
 
   const convResult = await findOrCreateConversation(
@@ -88,7 +98,10 @@ export async function handleNormalizedInboundMessage(
     contactRecord.id,
     message.whatsappConfigId || null
   );
-  if (!convResult) return;
+  if (!convResult) {
+    if (receipt) throw new Error('Conversation persistence failed');
+    return;
+  }
   const conversation = convResult.conversation;
 
   if (convResult.created) {
@@ -111,6 +124,29 @@ export async function handleNormalizedInboundMessage(
   const createdAt = normalizeProviderTimestamp(message.timestamp);
   const contentText = message.text || null;
   const direction = message.direction || 'customer_inbound';
+  let isFirstInboundMessage = false;
+  if (receipt) {
+    const { data: stored, error } = await supabaseAdmin().rpc('persist_mirror_inbound_message', {
+      p_event_id: receipt.eventId, p_worker_id: receipt.workerId,
+      p_message: {
+        conversation_id: conversation.id, content_type: contentType, content_text: contentText,
+        media_url: message.mediaUrl || null, media_storage_path: message.mediaStoragePath || null,
+        media_mime_type: message.mediaMimeType || null, media_filename: message.mediaFilename || null,
+        media_size_bytes: message.mediaSizeBytes || null, created_at: createdAt,
+        interactive_reply_id: message.interactiveReplyId || null,
+      },
+    });
+    if (error || !stored) throw error ?? new Error('Message persistence failed');
+    if (stored.legacy) return;
+    isFirstInboundMessage = stored.first_inbound;
+    if (direction === 'phone_outbound') {
+      await receipt.step('outbound_webhook', () => dispatchWebhookEvent(supabaseAdmin(), message.accountId,
+        'message.mirrored_outbound', { conversation_id:conversation.id,contact_id:contactRecord.id,
+          whatsapp_message_id:message.providerMessageId,provider:message.provider,
+          provider_mode:'mirror',content_type:contentType,text:contentText }));
+      return;
+    }
+  }
 
   if (direction === 'phone_outbound') {
     await persistPhoneOutboundMessage({
@@ -124,12 +160,23 @@ export async function handleNormalizedInboundMessage(
     return;
   }
 
+  if (!receipt) {
+  // A webhook may be retried after the database committed but Vercel timed
+  // out. Never create a second customer turn for that same provider message.
+  const { data: duplicateInbound, error: duplicateError } = await supabaseAdmin()
+    .from('messages').select('id')
+    .eq('conversation_id', conversation.id)
+    .eq('message_id', message.providerMessageId)
+    .eq('sender_type', 'customer').limit(1).maybeSingle();
+  if (duplicateError) throw duplicateError;
+  if (duplicateInbound) return;
+
   const { count: priorCustomerMsgCount } = await supabaseAdmin()
     .from('messages')
     .select('id', { count: 'exact', head: true })
     .eq('conversation_id', conversation.id)
     .eq('sender_type', 'customer');
-  const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0;
+  isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0;
 
   const { error: msgError } = await supabaseAdmin()
     .from('messages')
@@ -166,22 +213,76 @@ export async function handleNormalizedInboundMessage(
       updated_at: new Date().toISOString(),
     })
     .eq('id', conversation.id);
+  }
 
   await flagBroadcastReplyIfAny(message.accountId, contactRecord.id);
 
+  if (isPaidTrafficFirstInbound({
+    isFirstInbound: isFirstInboundMessage,
+    text: contentText,
+    raw: message.raw,
+  })) {
+    try {
+      await tagContactOrigin(supabaseAdmin(), {
+        accountId: message.accountId,
+        contactId: contactRecord.id,
+        tagName: PAID_TRAFFIC_TAG,
+      });
+    } catch (error) {
+      // Origin classification must never block the customer's message or Fabi.
+      console.error('[whatsapp/inbound] paid traffic tag failed:', error);
+    }
+  }
+
+  const eventSalesHandled = await handleEventSalesInbound({
+    accountId: message.accountId,
+    whatsappConfigId: message.whatsappConfigId || null,
+    contactId: contactRecord.id,
+    conversationId: conversation.id,
+    ownerUserId: message.configOwnerUserId,
+    text: contentText,
+    contentType,
+    inboundAt: createdAt,
+  });
+
+  if (eventSalesHandled) {
+    await dispatchWebhookEvent(
+      supabaseAdmin(),
+      message.accountId,
+      'message.received',
+      {
+        conversation_id: conversation.id,
+        contact_id: contactRecord.id,
+        whatsapp_message_id: message.providerMessageId,
+        provider: message.provider,
+        content_type: contentType,
+        text: contentText,
+      }
+    );
+    return;
+  }
+
   if (isFirstInboundMessage) {
-    await processFirstInboundLead(supabaseAdmin(), {
+    const intake = () => processFirstInboundLead(supabaseAdmin(), {
       accountId: message.accountId,
       contactId: contactRecord.id,
       conversationId: conversation.id,
       messageText: contentText,
       ownerUserId: message.configOwnerUserId,
       whatsappConfigId: message.whatsappConfigId || null,
-    });
+    }, { throwOnError: Boolean(receipt) });
+    if (receipt) await receipt.step('lead_intake', intake);
+    else await intake();
   }
 
   if (message.providerMode === 'mirror') {
-    await dispatchWebhookEvent(
+    if (receipt && direction === 'customer_inbound' && contentType === 'text' && contentText?.trim()) {
+      await receipt.step('managed_ai_reply', () => dispatchInboundToAiReply({
+        accountId: message.accountId, conversationId: conversation.id, contactId: contactRecord.id,
+        configOwnerUserId: message.configOwnerUserId, mirrorReceipt: { id: receipt.eventId, workerId: receipt.workerId },
+      }));
+    }
+    const webhook = () => dispatchWebhookEvent(
       supabaseAdmin(),
       message.accountId,
       'message.received',
@@ -195,6 +296,8 @@ export async function handleNormalizedInboundMessage(
         text: contentText,
       }
     );
+    if (receipt) await receipt.step('inbound_webhook', webhook);
+    else await webhook();
     return;
   }
 
@@ -281,7 +384,8 @@ export async function handleNormalizedContactNameUpdate(
   const existingContact = await findExistingContact(
     supabaseAdmin(),
     update.accountId,
-    phone
+    phone,
+    { throwOnError: true }
   );
   if (!existingContact) return 'missing';
 
@@ -333,6 +437,7 @@ async function persistPhoneOutboundMessage(args: {
   const { data: existing } = await supabaseAdmin()
     .from('messages')
     .select('id')
+    .eq('conversation_id', conversationId)
     .eq('message_id', message.providerMessageId)
     .maybeSingle();
 
@@ -463,7 +568,8 @@ async function findOrCreateContact(
   const existingContact = await findExistingContact(
     supabaseAdmin(),
     accountId,
-    phone
+    phone,
+    { throwOnError: true }
   );
 
   if (existingContact) {
@@ -476,10 +582,11 @@ async function findOrCreateContact(
         providerAccountName: options.providerAccountName,
       })
     ) {
-      await supabaseAdmin()
+      const { error: nameError } = await supabaseAdmin()
         .from('contacts')
         .update({ name: name!.trim(), updated_at: new Date().toISOString() })
         .eq('id', existingContact.id);
+      if (nameError) throw nameError;
       existingContact.name = name!.trim();
     }
     return { contact: existingContact as ContactRow, wasCreated: false };
@@ -501,7 +608,8 @@ async function findOrCreateContact(
       const raced = await findExistingContact(
         supabaseAdmin(),
         accountId,
-        phone
+        phone,
+        { throwOnError: true }
       );
       if (raced) return { contact: raced as ContactRow, wasCreated: false };
     }

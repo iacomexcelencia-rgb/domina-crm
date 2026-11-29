@@ -90,7 +90,7 @@ function statusClasses(status: ProviderStatus) {
   return 'border-border bg-muted text-muted-foreground';
 }
 
-export function MirrorChannelsManager() {
+export function MirrorChannelsManager({ singleChannel = false }: { singleChannel?: boolean } = {}) {
   const [data, setData] = useState<ConnectionsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -143,7 +143,7 @@ export function MirrorChannelsManager() {
 
   function openCreate() {
     setEditingId(null);
-    setName(`WhatsApp ${(data?.connections.length || 0) + 1}`);
+    setName(singleChannel ? 'WhatsApp' : `WhatsApp ${(data?.connections.length || 0) + 1}`);
     setPipelineId(data?.pipelines.length === 1 ? data.pipelines[0].id : 'none');
     setAutoCreateDeals(true);
     setSendReadReceipts(false);
@@ -324,13 +324,14 @@ export function MirrorChannelsManager() {
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle className="text-base">Canais e funis</CardTitle>
+              <CardTitle className="text-base">{singleChannel ? 'Conexão do WhatsApp' : 'Canais e funis'}</CardTitle>
               <p className="text-muted-foreground mt-1 text-sm">
-                Cada número recebe suas próprias conversas e encaminha novos
-                contatos ao funil escolhido.
+                {singleChannel
+                  ? 'Gerencie sua conexão e o funil que recebe os novos contatos.'
+                  : 'Cada número recebe suas próprias conversas e encaminha novos contatos ao funil escolhido.'}
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            {!singleChannel ? <div className="flex items-center gap-2">
               <Badge variant="outline">
                 {data?.used_connections || 0} de {data?.max_connections || 1}{' '}
                 canais
@@ -339,9 +340,14 @@ export function MirrorChannelsManager() {
                 <Plus className="size-4" />
                 Adicionar WhatsApp
               </Button>
-            </div>
+            </div> : canAdd && (
+              <Button size="sm" onClick={openCreate}>
+                <QrCode className="size-4" />
+                Conectar WhatsApp
+              </Button>
+            )}
           </div>
-          {!canAdd && (
+          {!singleChannel && !canAdd && (
             <p className="text-muted-foreground text-xs">
               O plano inclui 1 WhatsApp. Cada canal adicional custa{' '}
               {formatBrlFromCents(WHATSAPP_EXTRA_MONTHLY_CENTS)}/mês e precisa
@@ -352,8 +358,7 @@ export function MirrorChannelsManager() {
         <CardContent>
           {(data?.connections.length || 0) === 0 ? (
             <p className="text-muted-foreground text-sm">
-              Conecte o primeiro WhatsApp acima. Depois, defina aqui qual funil
-              receberá os novos contatos.
+              Conecte o WhatsApp para definir o funil que receberá os novos contatos.
             </p>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -361,7 +366,7 @@ export function MirrorChannelsManager() {
                 const pipeline = connection.default_pipeline_id
                   ? pipelinesById.get(connection.default_pipeline_id)
                   : null;
-                const isExtra = !connection.is_primary;
+                const showConnectionControls = singleChannel || !connection.is_primary;
                 const connecting =
                   connection.provider_status === 'connecting' ||
                   connection.provider_status === 'qr_pending';
@@ -374,7 +379,7 @@ export function MirrorChannelsManager() {
                           <p className="truncate font-medium">
                             {connection.display_name}
                           </p>
-                          {connection.is_primary && (
+                          {!singleChannel && connection.is_primary && (
                             <Badge variant="secondary" className="text-[10px]">
                               Principal
                             </Badge>
@@ -422,7 +427,7 @@ export function MirrorChannelsManager() {
                         <Pencil className="size-3.5" />
                         Configurar destino
                       </Button>
-                      {isExtra &&
+                      {showConnectionControls &&
                         connection.provider_status === 'connected' && (
                           <Button
                             size="sm"
@@ -440,7 +445,7 @@ export function MirrorChannelsManager() {
                             <RotateCcw className="size-3.5" /> Trocar
                           </Button>
                         )}
-                      {isExtra &&
+                      {showConnectionControls &&
                         !connecting &&
                         connection.provider_status !== 'connected' && (
                           <Button
@@ -450,7 +455,7 @@ export function MirrorChannelsManager() {
                             <QrCode className="size-3.5" /> Conectar
                           </Button>
                         )}
-                      {isExtra && connecting && (
+                      {showConnectionControls && connecting && (
                         <Button
                           size="sm"
                           onClick={() => {
@@ -461,7 +466,7 @@ export function MirrorChannelsManager() {
                           <QrCode className="size-3.5" /> Ver QR Code
                         </Button>
                       )}
-                      {isExtra &&
+                      {showConnectionControls &&
                         connection.provider_status !== 'disconnected' && (
                           <Button
                             size="sm"
@@ -485,7 +490,7 @@ export function MirrorChannelsManager() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {editingId ? 'Configurar canal' : 'Adicionar WhatsApp'}
+              {editingId ? 'Configurar canal' : singleChannel ? 'Conectar WhatsApp' : 'Adicionar WhatsApp'}
             </DialogTitle>
             <DialogDescription>
               Dê um nome claro e escolha o funil que receberá automaticamente os

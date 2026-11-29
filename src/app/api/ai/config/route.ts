@@ -43,7 +43,12 @@ export async function GET() {
       )
     }
 
-    if (!data) return NextResponse.json({ configured: false })
+    if (!data) {
+      const { data: managed, error: contractError } = await supabase.from('managed_service_contracts')
+        .select('agent_instructions').eq('account_id', accountId).maybeSingle()
+      if (contractError && !['42P01','PGRST205'].includes(contractError.code)) throw contractError
+      return NextResponse.json({ configured: false, suggested_system_prompt: managed?.agent_instructions ?? null })
+    }
     // The keys are selected only to derive the has_* flags; neither is
     // returned to the client.
     const { api_key, embeddings_api_key, ...safe } = data
@@ -78,8 +83,8 @@ export async function POST(request: Request) {
     if (!body || typeof body !== 'object') return bad('Invalid request body')
 
     const provider = body.provider as AiProvider
-    if (provider !== 'openai' && provider !== 'anthropic') {
-      return bad('provider must be "openai" or "anthropic"')
+    if (!['openai', 'anthropic', 'groq', 'openrouter'].includes(provider)) {
+      return bad('provider must be openai, anthropic, groq or openrouter')
     }
     const model = typeof body.model === 'string' ? body.model.trim() : ''
     if (!model) return bad('model is required')
@@ -116,14 +121,14 @@ export async function POST(request: Request) {
     let apiKeyPlain: string
     if (rawKey) {
       apiKeyPlain = rawKey
-    } else if (existing?.api_key) {
+    } else if (existing?.api_key && existing.provider === provider) {
       try {
         apiKeyPlain = decrypt(existing.api_key)
       } catch {
         return bad('Stored API key could not be decrypted — re-enter your key.')
       }
     } else {
-      return bad('api_key is required')
+      return bad('Enter an API key for the selected provider')
     }
 
     // Only spend a provider round-trip when the credentials that affect

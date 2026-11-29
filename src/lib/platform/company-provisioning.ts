@@ -1,12 +1,17 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { OPERATION_360 } from "@/lib/billing/managed-contract";
+import { isMissingCapabilitiesSchemaError } from "@/lib/product-access/capabilities";
 
-export interface CreateCompanyAccountInput {
+export type CreateCompanyAccountInput = {
   companyName: string;
   ownerName: string;
   ownerEmail: string;
   temporaryPassword: string;
   confirmIsolatedAccount: true;
-}
+} & (
+  | { plan?: undefined; managedProductName?: undefined }
+  | { plan: typeof OPERATION_360.code; managedProductName: string }
+);
 
 export interface ProvisionedCompanyAccount {
   id: string;
@@ -41,6 +46,11 @@ export interface CompanyProvisioningGateway {
     ownerUserId: string;
     companyName: string;
   }): Promise<{ id: string; name: string }>;
+  activateManagedPlan(input: {
+    accountId: string;
+    ownerUserId: string;
+    productName: string;
+  }): Promise<void>;
   deleteOwnedAccount(ownerUserId: string): Promise<void>;
   deleteUser(userId: string): Promise<void>;
 }
@@ -135,12 +145,28 @@ export function parseCreateCompanyAccountInput(
     );
   }
 
-  return {
+  const plan = record.plan ?? "standard";
+  if (plan !== "standard" && plan !== OPERATION_360.code) {
+    throw new CompanyProvisioningError("Plano inválido.", 400, "invalid_plan");
+  }
+
+  const company = {
     companyName,
     ownerName,
     ownerEmail,
     temporaryPassword: record.temporaryPassword,
-    confirmIsolatedAccount: true,
+    confirmIsolatedAccount: true as const,
+  };
+  if (plan !== OPERATION_360.code) return company;
+  return {
+    ...company,
+    plan,
+    managedProductName: requireText(
+      record.managedProductName,
+      "Produto da empresa",
+      2,
+      120,
+    ),
   };
 }
 
@@ -245,6 +271,51 @@ export function createSupabaseCompanyProvisioningGateway(
       if (error) throw error;
     },
 
+    async activateManagedPlan({ accountId, ownerUserId, productName }) {
+      async function apply(
+        label: string,
+        query: PromiseLike<{ error: { code?: string; message: string } | null }>,
+        optionalCapabilitiesSchema = false,
+      ) {
+        const { error } = await query;
+        if (!error || (optionalCapabilitiesSchema && isMissingCapabilitiesSchemaError(error))) return;
+        console.error("[company-provisioning] managed plan:", label, error);
+        throw new CompanyProvisioningError(
+          "Não foi possível ativar a Operação 360.",
+          500,
+          "managed_plan_activation_failed",
+        );
+      }
+
+      await apply("contract", admin.from("managed_service_contracts").insert({
+        account_id: accountId,
+        monthly_fee_cents: OPERATION_360.monthlyFeeCents,
+        product_name: productName,
+      }));
+      await apply("product", admin.from("account_product_entitlements").upsert({
+        account_id: accountId,
+        product_code: "advanced",
+        is_active: true,
+        limits: { managed_scheduling: true, mirror_only: true },
+        updated_by: ownerUserId,
+      }, { onConflict: "account_id,product_code" }), true);
+      await apply("agent", admin.from("account_feature_rollouts").upsert({
+        account_id: accountId,
+        feature_key: "agents",
+        is_enabled: true,
+        updated_by: ownerUserId,
+      }, { onConflict: "account_id,feature_key" }), true);
+      await apply("account", admin.from("accounts").update({
+        billing_status: "active",
+        billing_period: "monthly",
+        subscription_started_at: new Date().toISOString(),
+        subscription_ends_at: null,
+        plan_code: "complete",
+        lead_intake_enabled: true,
+        mirror_send_enabled: true,
+      }).eq("id", accountId).eq("owner_user_id", ownerUserId).select("id").single());
+    },
+
     async deleteUser(userId) {
       const { error } = await admin.auth.admin.deleteUser(userId);
       if (error) throw error;
@@ -293,6 +364,14 @@ export async function provisionCompanyAccount(
       ownerUserId: userId,
       companyName: input.companyName,
     });
+
+    if (input.plan === OPERATION_360.code) {
+      await gateway.activateManagedPlan({
+        accountId: account.id,
+        ownerUserId: userId,
+        productName: input.managedProductName,
+      });
+    }
 
     return {
       id: account.id,

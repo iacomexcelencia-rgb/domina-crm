@@ -8,7 +8,6 @@ import { Header } from '@/components/layout/header';
 import { PresenceHeartbeat } from '@/components/presence/presence-heartbeat';
 import { BillingRenewalNotice } from '@/components/billing/billing-renewal-notice';
 import { useAppointmentReminders } from '@/hooks/use-appointment-reminders';
-import { ExperienceProfileSync } from '@/components/layout/experience-profile-sync';
 import { MobileNav } from '@/components/layout/mobile-nav';
 
 const CORE_DEV_WARMUP_ROUTES = [
@@ -126,7 +125,6 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
       {/* Reports this tab's online/away presence once we know a user is
           signed in. Headless — renders nothing. */}
       <PresenceHeartbeat />
-      <ExperienceProfileSync />
       <DevRouteWarmup />
       <Sidebar open={sidebarOpen} onClose={closeSidebar} />
       <div className="relative flex flex-1 flex-col overflow-hidden">

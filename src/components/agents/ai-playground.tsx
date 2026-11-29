@@ -85,9 +85,9 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
       <div className="flex items-center justify-between border-b border-border px-4 py-3">
         <div className="flex items-center gap-2">
           <Bot className="h-4 w-4 text-primary" />
-          <span className="text-sm font-medium text-foreground">Simulador</span>
+          <span className="text-sm font-medium text-foreground">Simulador do assistente geral</span>
           <span className="text-xs text-muted-foreground">
-            — teste respostas como se você fosse um cliente
+            — sem enviar mensagens ao WhatsApp
           </span>
         </div>
         <Button
@@ -101,6 +101,12 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
         </Button>
       </div>
 
+      <p className="border-b border-border bg-muted/40 px-4 py-2 text-xs text-muted-foreground">
+        Testa o comportamento e a base de conhecimento do assistente geral. Não executa
+        o fluxo comercial da Fabi, movimentações do funil, pausa humana ou follow-ups.
+        Uma resposta aqui não valida o atendimento da operação do evento.
+      </p>
+
       {/* Transcript */}
       <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-4">
         {turns.length === 0 && (
@@ -108,8 +114,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
             <Bot className="mb-2 h-8 w-8 text-muted-foreground/60" />
             <p>Envie uma mensagem para ver como seu agente responderia.</p>
             <p className="mt-1 text-xs">
-              Ele usa sua base de conhecimento e se comporta como o bot de
-              resposta automática, incluindo transferência para humano.
+              Ele usa a configuração geral e indica quando encaminharia para uma pessoa.
             </p>
             {onGoToSetup && (
               <Button

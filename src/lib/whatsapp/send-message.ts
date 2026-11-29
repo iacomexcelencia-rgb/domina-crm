@@ -20,6 +20,8 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { randomUUID } from 'node:crypto';
+import { mirrorMediaDeliveryUrl, providerMediaUrl } from '@/lib/storage/chat-media-server';
 
 import {
   sendTextMessage,
@@ -68,6 +70,9 @@ export class SendMessageError extends Error {
 }
 
 export interface SendMessageParams {
+  /** Set only by the authenticated CRM composer, never copied from request JSON. */
+  humanInitiated?: boolean;
+  eventSalesHandoffAck?: boolean;
   conversationId: string;
   messageType: string;
   contentText?: string | null;
@@ -81,6 +86,18 @@ export interface SendMessageParams {
   /** Structured template params (header/body/buttons). */
   templateMessageParams?: unknown;
   replyToMessageId?: string | null;
+  /** Internal-only durable outreach marker; never supplied by a public API. */
+  eventSalesRecipientId?: string;
+  eventSalesOperationId?: string;
+  eventSalesExpiresAt?: string;
+  eventSalesFollowupId?: string;
+  eventSalesDealId?: string;
+  eventSalesExpectedStageId?: string;
+  eventSalesTargetStageId?: string;
+  eventSalesSourceInboundAt?: string;
+  eventSalesScheduleFollowups?: boolean;
+  eventSalesInboundJobId?: string;
+  eventSalesBubbleIndex?: number;
 }
 
 export interface SendMessageResult {
@@ -264,6 +281,19 @@ export async function sendMessageToConversation(
       mediaMimeType,
       filename,
       replyToMessageId,
+      eventSalesRecipientId: params.eventSalesRecipientId,
+      eventSalesOperationId: params.eventSalesOperationId,
+      eventSalesExpiresAt: params.eventSalesExpiresAt,
+      eventSalesFollowupId: params.eventSalesFollowupId,
+      eventSalesDealId: params.eventSalesDealId,
+      eventSalesExpectedStageId: params.eventSalesExpectedStageId,
+      eventSalesTargetStageId: params.eventSalesTargetStageId,
+      eventSalesSourceInboundAt: params.eventSalesSourceInboundAt,
+      eventSalesScheduleFollowups: params.eventSalesScheduleFollowups,
+      eventSalesInboundJobId: params.eventSalesInboundJobId,
+      eventSalesBubbleIndex: params.eventSalesBubbleIndex,
+      humanInitiated: params.humanInitiated,
+      eventSalesHandoffAck: params.eventSalesHandoffAck,
     });
   }
 
@@ -391,7 +421,7 @@ export async function sendMessageToConversation(
         accessToken,
         to: phone,
         kind: messageType as MediaKind,
-        link: mediaUrl!,
+        link: await providerMediaUrl(mediaUrl!, accountId),
         caption: contentText || undefined,
         filename: filename || undefined,
         contextMessageId,
@@ -473,6 +503,7 @@ export async function sendMessageToConversation(
       reply_to_message_id: replyToMessageId || null,
       provider,
       provider_direction: 'crm_outbound',
+      human_intervention: params.humanInitiated === true,
     })
     .select()
     .single();
@@ -504,6 +535,8 @@ async function queueMirrorMessage(
   db: SupabaseClient,
   accountId: string,
   input: {
+    humanInitiated?: boolean;
+    eventSalesHandoffAck?: boolean;
     conversationId: string;
     whatsappConfigId: string;
     contactId: string;
@@ -514,6 +547,17 @@ async function queueMirrorMessage(
     mediaMimeType?: string | null;
     filename?: string | null;
     replyToMessageId?: string | null;
+    eventSalesRecipientId?: string;
+    eventSalesOperationId?: string;
+    eventSalesExpiresAt?: string;
+    eventSalesFollowupId?: string;
+    eventSalesDealId?: string;
+    eventSalesExpectedStageId?: string;
+    eventSalesTargetStageId?: string;
+    eventSalesSourceInboundAt?: string;
+    eventSalesScheduleFollowups?: boolean;
+    eventSalesInboundJobId?: string;
+    eventSalesBubbleIndex?: number;
   }
 ): Promise<SendMessageResult> {
   const supportedTypes = new Set(['text', 'image', 'document', 'audio']);
@@ -547,6 +591,8 @@ async function queueMirrorMessage(
     );
   }
 
+  const jobId = randomUUID();
+  const deliveryUrl = input.mediaUrl ? mirrorMediaDeliveryUrl(input.mediaUrl, accountId, jobId) : null;
   const { data: messageRecord, error: messageError } = await db
     .from('messages')
     .insert({
@@ -560,6 +606,7 @@ async function queueMirrorMessage(
       reply_to_message_id: input.replyToMessageId || null,
       provider: 'baileys',
       provider_direction: 'crm_outbound',
+      human_intervention: input.humanInitiated === true,
     })
     .select('id')
     .single();
@@ -575,15 +622,28 @@ async function queueMirrorMessage(
   const { data: job, error: jobError } = await supabaseAdmin()
     .from('mirror_outbound_jobs')
     .insert({
+      id: jobId,
       account_id: accountId,
       whatsapp_config_id: input.whatsappConfigId,
       conversation_id: input.conversationId,
       message_id: messageRecord.id,
       contact_id: input.contactId,
       recipient_phone: input.recipientPhone,
+      event_sales_recipient_id: input.eventSalesRecipientId || null,
+      event_sales_operation_id: input.eventSalesOperationId || null,
+      event_sales_expires_at: input.eventSalesExpiresAt || null,
+      event_sales_followup_id: input.eventSalesFollowupId || null,
+      event_sales_deal_id: input.eventSalesDealId || null,
+      event_sales_expected_stage_id: input.eventSalesExpectedStageId || null,
+      event_sales_target_stage_id: input.eventSalesTargetStageId || null,
+      event_sales_source_inbound_at: input.eventSalesSourceInboundAt || null,
+      event_sales_schedule_followups: input.eventSalesScheduleFollowups === true,
+      event_sales_inbound_job_id: input.eventSalesInboundJobId || null,
+      event_sales_bubble_index: input.eventSalesBubbleIndex ?? null,
+      event_sales_handoff_ack: input.eventSalesHandoffAck === true,
       content_type: input.messageType,
       content_text: input.contentText || null,
-      media_url: input.mediaUrl || null,
+      media_url: deliveryUrl,
       media_mime_type:
         input.mediaMimeType ||
         inferMirrorMimeType(input.messageType, input.filename),

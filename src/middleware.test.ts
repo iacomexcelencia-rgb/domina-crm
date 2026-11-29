@@ -10,6 +10,8 @@ import { NextRequest } from 'next/server';
 //                      response the middleware returns — including redirects.
 let mockUser: { id: string } | null = null;
 let mockFeatureEnabled = false;
+let mockManagedContract = false;
+let mockBillingActive = true;
 let refreshedCookies: Array<{
   name: string;
   value: string;
@@ -52,12 +54,15 @@ vi.mock('@supabase/ssr', () => ({
                 account_id: 'account-1',
                 account: {
                   billing_status: 'trialing',
-                  trial_ends_at: '2099-01-01T00:00:00.000Z',
+                  trial_ends_at: mockBillingActive ? '2099-01-01T00:00:00.000Z' : '2020-01-01T00:00:00.000Z',
                   subscription_ends_at: null,
                 },
               },
               error: null,
             };
+          }
+          if (table === 'managed_service_contracts' && mockManagedContract) {
+            return { data: { account_id: 'account-1' }, error: null };
           }
           return { data: null, error: null };
         },
@@ -75,6 +80,8 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key';
   mockUser = null;
   mockFeatureEnabled = false;
+  mockManagedContract = false;
+  mockBillingActive = true;
   refreshedCookies = [];
 });
 
@@ -86,7 +93,91 @@ const ROTATED = {
   options: { path: '/', httpOnly: true },
 };
 
+describe('native conversation attachments', () => {
+  const company = 'a1111111-1111-4111-8111-111111111111';
+  const otherCompany = 'b2222222-2222-4222-8222-222222222222';
+  const mediaPath = '/api/whatsapp/mirror-media/voice-note';
+  const cookie = { cookie: `domina-company=${company}` };
+
+  it.each([mediaPath, '/api/whatsapp/groups/media/voice-note', '/api/storage/chat-media'])(
+    'accepts a matching context for a signed-in browser loading %s',
+    async (path) => {
+      mockUser = { id: 'user-1' };
+      const requests = [
+        new NextRequest(`https://app.test${path}?mediaCompany=${company}`, { headers: cookie }),
+        new NextRequest(`https://app.test${path}`),
+      ];
+      for (const request of requests) {
+        expect((await middleware(request)).headers.get('x-middleware-next')).toBe('1');
+      }
+    },
+  );
+
+  it('requires a session even with a matching company', async () => {
+    const request = new NextRequest(`https://app.test${mediaPath}?mediaCompany=${company}`, { headers: cookie });
+    expect((await middleware(request)).status).toBe(401);
+  });
+
+  it('rejects stale media, unrelated APIs, writes and a conflicting header', async () => {
+    mockUser = { id: 'user-1' };
+    const requests = [
+      new NextRequest(`https://app.test${mediaPath}?mediaCompany=${otherCompany}`, { headers: cookie }),
+      new NextRequest(`https://app.test/api/whatsapp/send?mediaCompany=${company}`, { headers: cookie }),
+      new NextRequest(`https://app.test${mediaPath}?mediaCompany=${company}`, { headers: cookie, method: 'POST' }),
+      new NextRequest(`https://app.test${mediaPath}?mediaCompany=${company}`, { headers: { ...cookie, 'x-domina-company': otherCompany } }),
+    ];
+    for (const request of requests) {
+      expect((await middleware(request)).status).toBe(409);
+    }
+  });
+});
+
+describe('Operation 360 billing', () => {
+  beforeEach(() => {
+    mockUser = { id: 'user-1' };
+    mockManagedContract = true;
+  });
+
+  it.each(['/billing', '/checkout', '/checkout/obrigado'])('redirects %s to the workspace', async (path) => {
+    const response = await middleware(new NextRequest(`https://app.test${path}`));
+    expect(response.headers.get('location')).toBe('https://app.test/dashboard');
+  });
+
+  it('redirects the settings billing tab to settings', async () => {
+    const response = await middleware(new NextRequest('https://app.test/settings?tab=billing'));
+    expect(response.headers.get('location')).toBe('https://app.test/settings');
+  });
+
+  it('rejects checkout before making a payment request', async () => {
+    const response = await middleware(new NextRequest('https://app.test/api/billing/asaas/checkout', { method: 'POST' }));
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe('managed_contract');
+  });
+
+  it('keeps checkout available for standard accounts', async () => {
+    mockManagedContract = false;
+    const response = await middleware(new NextRequest('https://app.test/checkout'));
+    expect(response.headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('directs a paused managed account to the access page', async () => {
+    mockBillingActive = false;
+    const response = await middleware(new NextRequest('https://app.test/dashboard'));
+    expect(response.headers.get('location')).toBe('https://app.test/acesso-pausado');
+    const paused = await middleware(new NextRequest('https://app.test/acesso-pausado'));
+    expect(paused.headers.get('x-middleware-next')).toBe('1');
+  });
+});
+
 describe('middleware — refreshed auth cookies survive redirects', () => {
+  it.each(['/api/whatsapp/mirror/events','/api/whatsapp/mirror/inbox'])('lets %s reach its own service authentication', async path => {
+    const res=await middleware(new NextRequest(`https://app.test${path}`,{method:'POST'}));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+  it.each(['/api/whatsapp/mirror/status','/api/whatsapp/mirror/connect','/api/whatsapp/mirror/inbox/other'])('keeps %s protected by user authentication', async path => {
+    const res=await middleware(new NextRequest(`https://app.test${path}`,{method:'POST'}));
+    expect(res.status).toBe(401);
+  });
   it('carries the rotated token when redirecting a signed-in user off /login', async () => {
     mockUser = { id: 'user-1' };
     refreshedCookies = [ROTATED];

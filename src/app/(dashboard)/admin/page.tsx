@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Building2,
   CheckCircle2,
   Copy,
@@ -48,8 +49,12 @@ import {
 } from '@/components/ui/table';
 import { SaasCommandCenter } from '@/components/platform/saas-command-center';
 import { useAuth } from '@/hooks/use-auth';
+import { MAIN_OWNER_ID } from '@/lib/auth/company-context';
+import { OPERATION_360_PATH } from '@/lib/platform/operation-360';
+import { OPERATION_360 } from '@/lib/billing/managed-contract';
 import {
   getBillingLabel,
+  isAccountEntitled,
   type BillingPeriod,
   type BillingStatus,
 } from '@/lib/billing/status';
@@ -73,6 +78,7 @@ interface PlatformAccount {
   max_whatsapp_connections: number;
   advanced_enabled: boolean;
   advanced_features: Record<string, boolean>;
+  managed_contract: { monthly_fee_cents: number; product_name: string } | null;
 }
 
 interface NewCompanyForm {
@@ -80,6 +86,8 @@ interface NewCompanyForm {
   ownerName: string;
   ownerEmail: string;
   temporaryPassword: string;
+  plan: 'standard' | typeof OPERATION_360.code;
+  managedProductName: string;
 }
 
 const emptyNewCompanyForm: NewCompanyForm = {
@@ -87,6 +95,8 @@ const emptyNewCompanyForm: NewCompanyForm = {
   ownerName: '',
   ownerEmail: '',
   temporaryPassword: '',
+  plan: 'standard',
+  managedProductName: '',
 };
 
 const AVAILABLE_ADVANCED_FEATURES = [
@@ -114,16 +124,33 @@ function generateTemporaryPassword() {
 
 function formatDate(value: string | null) {
   if (!value) return '-';
-  return new Intl.DateTimeFormat('pt-BR').format(new Date(value));
+  return new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Fortaleza',
+  }).format(new Date(value));
+}
+
+function formatSubscriptionDateInput(value: string | null) {
+  if (!value) return '';
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Fortaleza',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(value));
+}
+
+function endOfSubscriptionDay(value: string) {
+  return new Date(`${value}T23:59:59.999-03:00`).toISOString();
 }
 
 export default function AdminPage() {
-  const { isPlatformAdmin, profileLoading } = useAuth();
+  const { isPlatformAdmin, profileLoading, user } = useAuth();
   const [accounts, setAccounts] = useState<PlatformAccount[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [capabilitiesAvailable, setCapabilitiesAvailable] = useState(true);
   const [newCompanyOpen, setNewCompanyOpen] = useState(false);
   const [newCompanyForm, setNewCompanyForm] =
     useState<NewCompanyForm>(emptyNewCompanyForm);
@@ -158,6 +185,7 @@ export default function AdminPage() {
       return;
     }
     setAccounts(json.accounts ?? []);
+    setCapabilitiesAvailable(json.capabilities_available !== false);
     setLoading(false);
   };
 
@@ -174,7 +202,15 @@ export default function AdminPage() {
     return accounts.reduce(
       (acc, account) => {
         acc.total += 1;
-        acc[account.billing_status] += 1;
+        if (
+          (account.billing_status === 'active' ||
+            account.billing_status === 'trialing') &&
+          !isAccountEntitled(account)
+        ) {
+          acc.expired += 1;
+        } else {
+          acc[account.billing_status] += 1;
+        }
         return acc;
       },
       {
@@ -361,6 +397,12 @@ export default function AdminPage() {
           </p>
         </div>
         <div className="flex gap-2">
+          {user?.id === MAIN_OWNER_ID && (
+            <Button render={<Link href={OPERATION_360_PATH} />} nativeButton={false} variant="outline">
+              <Activity className="size-4" />
+              Operação 360
+            </Button>
+          )}
           <Button onClick={loadAccounts} variant="outline">
             <RefreshCw className="size-4" />
             Atualizar
@@ -379,7 +421,7 @@ export default function AdminPage() {
           if (!open) resetNewCompanyDialog();
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
           {createdCredentials ? (
             <>
               <DialogHeader>
@@ -444,6 +486,46 @@ export default function AdminPage() {
               </DialogHeader>
 
               <div className="grid gap-4">
+                <div className="grid gap-2">
+                  <Label htmlFor="new-company-plan">Plano</Label>
+                  <Select
+                    value={newCompanyForm.plan}
+                    onValueChange={(value) =>
+                      setNewCompanyForm((current) => ({
+                        ...current,
+                        plan: value === OPERATION_360.code ? value : 'standard',
+                      }))
+                    }
+                  >
+                    <SelectTrigger id="new-company-plan" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="standard">DOMINA CRM</SelectItem>
+                      <SelectItem value={OPERATION_360.code}>
+                        {OPERATION_360.name} · {formatBrlFromCents(OPERATION_360.monthlyFeeCents)}/mês
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {newCompanyForm.plan === OPERATION_360.code && (
+                  <div className="grid gap-2">
+                    <Label htmlFor="new-managed-product">Produto da empresa</Label>
+                    <Input
+                      id="new-managed-product"
+                      value={newCompanyForm.managedProductName}
+                      onChange={(event) =>
+                        setNewCompanyForm((current) => ({
+                          ...current,
+                          managedProductName: event.target.value,
+                        }))
+                      }
+                      minLength={2}
+                      maxLength={120}
+                      required
+                    />
+                  </div>
+                )}
                 <div className="grid gap-2">
                   <Label htmlFor="new-company-name">Nome da empresa</Label>
                   <Input
@@ -758,6 +840,14 @@ export default function AdminPage() {
                 </div>
               ) : null}
 
+              {!capabilitiesAvailable ? (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  As configurações do produto Avançado ainda não estão
+                  disponíveis neste banco. Empresas e assinaturas podem ser
+                  consultadas e administradas normalmente.
+                </div>
+              ) : null}
+
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -818,19 +908,35 @@ export default function AdminPage() {
                             ))}
                           </SelectContent>
                         </Select>
+                        {account.billing_status === 'active' &&
+                        !isAccountEntitled(account) ? (
+                          <p className="text-destructive mt-1 text-xs">
+                            Acesso vencido em {formatDate(account.subscription_ends_at)}
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => openCapabilities(account)}
+                          disabled={!capabilitiesAvailable}
                         >
                           <SlidersHorizontal className="size-4" />
-                          {account.advanced_enabled ? 'Avançado' : 'Base'}
+                          {account.managed_contract?.product_name ??
+                            (account.advanced_enabled ? 'Avançado' : 'Base')}
                         </Button>
                       </TableCell>
                       <TableCell>
-                        {account.billing_status === 'active' ? (
+                        {account.managed_contract ? (
+                          <div className="min-w-36">
+                            <Badge variant="outline">{OPERATION_360.name}</Badge>
+                            <p className="mt-1 text-sm font-medium">
+                              {formatBrlFromCents(account.managed_contract.monthly_fee_cents)}/mês
+                            </p>
+                            <p className="text-muted-foreground text-xs">Pagamento direto</p>
+                          </div>
+                        ) : account.billing_status === 'active' ? (
                           <Select
                             value={account.billing_period ?? 'monthly'}
                             onValueChange={(value) =>
@@ -860,11 +966,9 @@ export default function AdminPage() {
                         <div className="min-w-36">
                           <Input
                             type="date"
-                            defaultValue={
+                            defaultValue={formatSubscriptionDateInput(
                               account.subscription_ends_at
-                                ? account.subscription_ends_at.slice(0, 10)
-                                : ''
-                            }
+                            )}
                             disabled={
                               savingId === account.id ||
                               account.billing_status === 'lifetime'
@@ -872,7 +976,9 @@ export default function AdminPage() {
                             onBlur={(event) => {
                               if (!event.target.value) return;
                               updateBilling(account, {
-                                subscription_ends_at: event.target.value,
+                                subscription_ends_at: endOfSubscriptionDay(
+                                  event.target.value
+                                ),
                               });
                             }}
                           />

@@ -8,22 +8,33 @@ import {
   normalizeConversations,
 } from '@/lib/inbox/conversations';
 import { cn } from '@/lib/utils';
+import { useConversationBadges } from '@/hooks/use-conversation-badges';
+import { findQueueStage, humanAttendanceReason, type QueueStage } from '@/lib/inbox/conversation-badges';
+import { conversationListPreview } from '@/lib/inbox/mirror-message-presentation';
 import type { Conversation, ConversationStatus, Tag } from '@/types';
-import { Search, ChevronDown, Smartphone, X } from 'lucide-react';
+import { Search, ChevronDown, GitBranch, Smartphone, UserRound, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ScrollArea } from '@/components/ui/scroll-area';
 
 interface ConversationListProps {
   activeConversationId: string | null;
+  initialConversationId?: string | null;
+  designPilot?: boolean;
   onSelect: (conversation: Conversation) => void;
   conversations: Conversation[];
   onConversationsLoaded: (conversations: Conversation[]) => void;
@@ -58,16 +69,33 @@ const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = [
   { label: 'Fechadas', value: 'closed' },
 ];
 
+const formatQueueCount = new Intl.NumberFormat('pt-BR').format;
+
+function QueueFilterCount({ count }: { count: number }) {
+  return (
+    <span className="bg-muted/70 min-w-5 shrink-0 rounded-full px-1.5 text-center text-[11px] leading-4 tabular-nums">
+      {formatQueueCount(count)}
+    </span>
+  );
+}
+
 export function ConversationList({
   activeConversationId,
+  initialConversationId,
+  designPilot = false,
   onSelect,
   conversations,
   onConversationsLoaded,
   resyncToken = 0,
 }: ConversationListProps) {
+  const badges = useConversationBadges();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<InboxFilter>('all');
+  const [stageFilter, setStageFilter] = useState('all');
+  const [humanOnly, setHumanOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
   // Broadcast audience filtering. Company is an exact match on the field.
@@ -118,11 +146,21 @@ export function ConversationList({
           hint: error.hint,
           code: error.code,
         });
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
 
-      onConversationsLoadedRef.current(normalizeConversations(data ?? []));
+      const rows = data ?? [];
+      // A direct link can point to a thread past the API's list limit.
+      if (initialConversationId && !rows.some((row) => row.id === initialConversationId)) {
+        const { data: linked } = await supabase.from('conversations')
+          .select(CONVERSATION_SELECT).eq('id', initialConversationId).maybeSingle();
+        if (cancelled) return;
+        if (linked) rows.push(linked);
+      }
+      onConversationsLoadedRef.current(normalizeConversations(rows));
+      setLoadFailed(false);
       setLoading(false);
     })();
 
@@ -132,7 +170,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [initialConversationId, resyncToken, retry]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
@@ -224,7 +262,33 @@ export function ConversationList({
     return m;
   }, [tags]);
 
-  const filtered = useMemo(() => {
+  const stages = badges?.stages;
+  const stagesAvailable = Boolean(badges?.deals && stages);
+  const activeStageFilter = stagesAvailable ? stageFilter : 'all';
+  const stageLabel = activeStageFilter === 'none'
+    ? 'Sem oportunidade'
+    : stages?.get(activeStageFilter)?.name;
+  const stageGroups = useMemo(() => {
+    const groups = new Map<string, QueueStage[]>();
+    for (const stage of stages?.values() ?? []) {
+      const pipeline = stage.pipeline ?? 'Funil';
+      const group = groups.get(pipeline);
+      if (group) group.push(stage);
+      else groups.set(pipeline, [stage]);
+    }
+    return [...groups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b, 'pt-BR'))
+      .map(([pipeline, group]) => [
+        pipeline,
+        group.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')),
+      ] as const);
+  }, [stages]);
+  const showHumanFilter = Boolean(
+    badges && (badges.agents.general || [...badges.agents.eventChannels.values()].some(Boolean))
+  );
+  const activeHumanFilter = showHumanFilter && humanOnly;
+
+  const queueEntries = useMemo(() => {
     let result = conversations;
 
     if (filter === 'unread') {
@@ -259,7 +323,15 @@ export function ConversationList({
       });
     }
 
-    return result;
+    return result.map((conversation) => {
+      const stage = badges?.deals && badges.stages
+        ? findQueueStage(conversation, badges.deals, badges.stages)
+        : undefined;
+      const humanReason = badges
+        ? humanAttendanceReason(conversation, badges.agents, badges.now)
+        : null;
+      return { conversation, stage, humanReason };
+    });
   }, [
     conversations,
     filter,
@@ -267,7 +339,34 @@ export function ConversationList({
     selectedTagIds,
     selectedCompany,
     selectedChannelId,
+    badges,
   ]);
+
+  const { filtered, stageCounts, allStagesCount, noOpportunityCount, humanCount } = useMemo(() => {
+    const filtered: typeof queueEntries = [];
+    const stageCounts = new Map<string, number>();
+    let allStagesCount = 0;
+    let noOpportunityCount = 0;
+    let humanCount = 0;
+
+    for (const entry of queueEntries) {
+      const { stage, humanReason } = entry;
+      const matchesStage = activeStageFilter === 'all' ||
+        (activeStageFilter === 'none' ? stage === null : stage?.id === activeStageFilter);
+      const matchesHuman = !activeHumanFilter || Boolean(humanReason);
+
+      if (matchesStage && humanReason) humanCount++;
+      if (!matchesHuman) continue;
+
+      allStagesCount++;
+      if (stage) stageCounts.set(stage.id, (stageCounts.get(stage.id) ?? 0) + 1);
+      if (stage === null) noOpportunityCount++;
+      if (matchesStage) filtered.push(entry);
+    }
+
+    return { filtered, stageCounts, allStagesCount, noOpportunityCount, humanCount };
+  }, [queueEntries, activeStageFilter, activeHumanFilter]);
+  const showFilterCounts = !loading && !loadFailed;
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -275,13 +374,18 @@ export function ConversationList({
     );
   }, []);
 
-  const clearContactFilters = useCallback(() => {
+  const clearFilters = useCallback(() => {
+    setFilter('all');
+    setSelectedChannelId(null);
     setSelectedTagIds([]);
     setSelectedCompany(null);
+    setStageFilter('all');
+    setHumanOnly(false);
   }, []);
 
-  const hasContactFilters =
-    selectedTagIds.length > 0 || selectedCompany !== null;
+  const hasActiveFilters =
+    filter !== 'all' || selectedChannelId !== null || selectedTagIds.length > 0 ||
+    selectedCompany !== null || activeStageFilter !== 'all' || activeHumanFilter;
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -303,15 +407,21 @@ export function ConversationList({
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
-    <div className="border-border bg-card nova:border-border/60 nova:bg-card/72 nova:backdrop-blur-xl nova:lg:w-[22rem] flex h-full w-full flex-col border-r lg:w-80">
+    <div className={cn(
+      'border-border bg-card flex h-full w-full flex-col border-r',
+      designPilot ? 'domina-conversation-list min-w-0' : 'nova:border-border/60 nova:bg-card/72 nova:backdrop-blur-xl nova:lg:w-[22rem] lg:w-80'
+    )}>
       {/* Search + Filter */}
-      <div className="border-border space-y-2 border-b p-3">
+      <div className="inbox-queue-header border-border space-y-2 border-b p-3">
+        <div className="flex items-center justify-between gap-2"><h2 className="font-semibold tracking-tight">Fila de atendimento</h2>
+          {!loading && <span className="inbox-count">{filtered.length} {filtered.length === 1 ? 'conversa' : 'conversas'}</span>}</div>
         <div className="relative">
           <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
           <Input
             value={search}
             onChange={handleSearchChange}
-            placeholder="Buscar conversas..."
+            aria-label="Buscar conversas"
+            placeholder="Buscar por nome ou telefone"
             className="border-border bg-muted text-foreground placeholder-muted-foreground focus:border-primary/50 pl-9 text-sm"
           />
         </div>
@@ -467,9 +577,64 @@ export function ConversationList({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              disabled={!stagesAvailable}
+              aria-label={stageLabel ? `Etapa do funil: ${stageLabel}` : 'Etapa do funil'}
+              className={cn(
+                'hover:bg-muted inline-flex h-7 max-w-44 items-center gap-1 rounded-md px-2 text-xs disabled:opacity-50',
+                activeStageFilter !== 'all' ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{stageLabel ?? 'Etapa do funil'}</span>
+              <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-56">
+              <DropdownMenuRadioGroup value={activeStageFilter} onValueChange={setStageFilter}>
+                <DropdownMenuRadioItem value="all" label="Todas as etapas" className="justify-between" closeOnClick>
+                  <span>Todas as etapas</span>
+                  {showFilterCounts && <QueueFilterCount count={allStagesCount} />}
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="none" label="Sem oportunidade" className="justify-between" closeOnClick>
+                  <span>Sem oportunidade</span>
+                  {showFilterCounts && <QueueFilterCount count={noOpportunityCount} />}
+                </DropdownMenuRadioItem>
+                {stageGroups.map(([pipeline, group]) => (
+                  <DropdownMenuGroup key={pipeline}>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel>{pipeline}</DropdownMenuLabel>
+                    {group.map((stage) => (
+                      <DropdownMenuRadioItem key={stage.id} value={stage.id} label={stage.name} className="justify-between" closeOnClick>
+                        <span className="min-w-0 break-words">{stage.name}</span>
+                        {showFilterCounts && <QueueFilterCount count={stageCounts.get(stage.id) ?? 0} />}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuGroup>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          {showHumanFilter && (
+            <button
+              type="button"
+              aria-pressed={activeHumanFilter}
+              onClick={() => setHumanOnly(!activeHumanFilter)}
+              className={cn(
+                'hover:bg-muted focus-visible:ring-ring inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs focus-visible:ring-2 focus-visible:outline-none',
+                activeHumanFilter ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <UserRound className="size-3 shrink-0" aria-hidden="true" />
+              Atendimento humano
+              {showFilterCounts && <QueueFilterCount count={humanCount} />}
+            </button>
+          )}
         </div>
 
-        {hasContactFilters && (
+        {hasActiveFilters && (
           <div className="flex flex-wrap items-center gap-1">
             {selectedTagIds.map((id) => {
               const tag = tagsById.get(id);
@@ -502,10 +667,10 @@ export function ConversationList({
               </button>
             )}
             <button
-              onClick={clearContactFilters}
+              onClick={clearFilters}
               className="text-muted-foreground hover:text-foreground px-1 text-[11px]"
             >
-              Limpar tudo
+              Limpar filtros
             </button>
           </div>
         )}
@@ -522,6 +687,14 @@ export function ConversationList({
           <div className="flex items-center justify-center py-12">
             <div className="border-primary h-5 w-5 animate-spin rounded-full border-2 border-t-transparent" />
           </div>
+        ) : loadFailed && filtered.length === 0 ? (
+          <div className="px-4 py-12 text-center">
+            <p role="alert">Não foi possível carregar as conversas.</p>
+            <Button variant="outline" size="sm" className="mt-2" onClick={() => {
+              setLoading(true);
+              setRetry(previous => previous + 1);
+            }}>Tentar novamente</Button>
+          </div>
         ) : filtered.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <p className="text-muted-foreground text-sm">
@@ -530,12 +703,14 @@ export function ConversationList({
           </div>
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
+            {filtered.map(({ conversation, stage, humanReason }) => (
               <ConversationItem
-                key={conv.id}
-                conversation={conv}
-                isActive={conv.id === activeConversationId}
+                key={conversation.id}
+                conversation={conversation}
+                isActive={conversation.id === activeConversationId}
                 onSelect={handleSelect}
+                stage={stage}
+                humanReason={humanReason}
               />
             ))}
           </div>
@@ -549,12 +724,16 @@ interface ConversationItemProps {
   conversation: Conversation;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
+  stage: QueueStage | null | undefined;
+  humanReason: string | null;
 }
 
 function ConversationItem({
   conversation,
   isActive,
   onSelect,
+  stage,
+  humanReason,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || 'Desconhecido';
@@ -574,8 +753,9 @@ function ConversationItem({
   return (
     <button
       onClick={handleClick}
+      aria-pressed={isActive}
       className={cn(
-        'hover:bg-muted/50 nova:mx-2 nova:my-1 nova:w-[calc(100%-1rem)] nova:rounded-xl nova:border nova:border-transparent nova:px-3 nova:hover:-translate-y-px nova:hover:border-border/70 nova:hover:bg-card nova:hover:shadow-md flex w-full items-start gap-3 px-3 py-3 text-left transition-colors',
+        'domina-conversation-item hover:bg-muted/50 nova:mx-2 nova:my-1 nova:w-[calc(100%-1rem)] nova:rounded-xl nova:border nova:border-transparent nova:px-3 nova:hover:-translate-y-px nova:hover:border-border/70 nova:hover:bg-card nova:hover:shadow-md flex w-full items-start gap-3 px-3 py-3 text-left transition-colors',
         isActive &&
           'border-primary bg-muted/70 nova:border-primary/25 nova:bg-primary/8 nova:shadow-[0_14px_34px_-26px_var(--primary)] border-l-2'
       )}
@@ -613,7 +793,7 @@ function ConversationItem({
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="text-muted-foreground truncate text-xs">
-            {conversation.last_message_text || 'Nenhuma mensagem ainda'}
+            {conversationListPreview(conversation.last_message_text)}
           </p>
           <div className="flex shrink-0 items-center gap-1.5">
             {conversation.unread_count > 0 && (
@@ -630,6 +810,28 @@ function ConversationItem({
             />
           </div>
         </div>
+        {(stage !== undefined || humanReason) && (
+          <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">
+            {stage !== undefined && (
+              <span
+                className="border-border/80 bg-background/65 text-foreground inline-flex min-w-0 max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] leading-tight font-medium"
+                title={stage ? [stage.pipeline, stage.name].filter(Boolean).join(' · ') : undefined}
+              >
+                {stage?.color && /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(stage.color) && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: stage.color }} />}
+                <span className="truncate">{stage?.name ?? 'Sem oportunidade'}</span>
+              </span>
+            )}
+            {humanReason && (
+              <span
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-500/30 bg-amber-100/80 px-1.5 py-0.5 text-[10px] leading-tight font-medium text-amber-950 dark:bg-amber-950/60 dark:text-amber-100"
+                title={humanReason}
+              >
+                <UserRound aria-hidden="true" className="size-2.5" />
+                Atendimento humano
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </button>
   );

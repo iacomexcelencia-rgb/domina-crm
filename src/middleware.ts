@@ -1,5 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { COMPANY_COOKIE, COMPANY_HEADER, isCompanyMediaRoute, MEDIA_COMPANY_PARAM } from '@/lib/auth/company-context';
+import { hasManagedContract } from '@/lib/billing/managed-contract';
 import { getRequestPolicyFailure } from '@/lib/security/request-policy';
 import {
   isLegacyPlatformAdminFeature,
@@ -40,11 +42,25 @@ export async function middleware(request: NextRequest) {
   }
 
   let supabaseResponse = NextResponse.next({ request });
+  const companyHint = request.cookies.get(COMPANY_COOKIE)?.value ?? 'home';
+  // Native image/audio requests cannot use the header added to window.fetch.
+  // These read-only routes still authenticate and check ownership of each file.
+  const mediaCompany = (request.method === 'GET' || request.method === 'HEAD') &&
+    isCompanyMediaRoute(request.nextUrl.pathname)
+    ? request.nextUrl.searchParams.get(MEDIA_COMPANY_PARAM)
+    : null;
+  const expectedCompany = request.headers.get(COMPANY_HEADER) ?? mediaCompany ?? 'home';
+  if (request.nextUrl.pathname.startsWith('/api/') &&
+      request.nextUrl.pathname !== '/api/account/companies' &&
+      expectedCompany !== companyHint) {
+    return NextResponse.json({ error: 'A empresa ativa mudou. Atualize a página.' }, { status: 409 });
+  }
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      global: { headers: { [COMPANY_HEADER]: request.headers.get(COMPANY_HEADER) ?? companyHint } },
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -133,6 +149,7 @@ export async function middleware(request: NextRequest) {
     '/notifications',
     '/billing',
     '/checkout',
+    '/acesso-pausado',
     '/lead-intake',
     '/admin',
   ];
@@ -163,6 +180,8 @@ export async function middleware(request: NextRequest) {
     request.nextUrl.pathname.includes('/webhook') ||
     request.nextUrl.pathname.includes('/cron') ||
     request.nextUrl.pathname === '/api/whatsapp/mirror/events' ||
+    // Server-to-server consumer; its route requires the Mirror worker secret.
+    request.nextUrl.pathname === '/api/whatsapp/mirror/inbox' ||
     request.nextUrl.pathname.startsWith('/api/invitations/');
   const isAuthedApi =
     authedApiPrefixes.some((path) =>
@@ -173,6 +192,36 @@ export async function middleware(request: NextRequest) {
     return withRefreshedCookies(
       NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     );
+  }
+
+  const { pathname, searchParams } = request.nextUrl;
+  const checkoutApi = pathname === '/api/billing/asaas/checkout';
+  const settingsBilling = pathname === '/settings' && searchParams.get('tab') === 'billing';
+  const billingPage = pathname === '/billing' || pathname.startsWith('/billing/') ||
+    pathname === '/checkout' || pathname.startsWith('/checkout/');
+
+  if (user && (billingPage || settingsBilling || checkoutApi)) {
+    try {
+      const { data: profile, error } = await supabase.from('profiles')
+        .select('account_id').eq('user_id', user.id).maybeSingle();
+      if (error || !profile?.account_id) throw error ?? new Error('Empresa indisponível');
+      if (await hasManagedContract(supabase, profile.account_id)) {
+        if (checkoutApi) {
+          return withRefreshedCookies(NextResponse.json({
+            error: 'managed_contract',
+            message: 'Os pagamentos da Operação 360 são tratados diretamente com a equipe responsável.',
+          }, { status: 403 }));
+        }
+        return withRefreshedCookies(NextResponse.redirect(
+          new URL(settingsBilling ? '/settings' : '/dashboard', request.url)
+        ));
+      }
+    } catch (error) {
+      console.error('[billing access] Falha ao verificar a empresa', error);
+      return withRefreshedCookies(NextResponse.json(
+        { error: 'Não foi possível verificar o acesso à assinatura.' }, { status: 503 }
+      ));
+    }
   }
 
   const featureForApiPath = (
@@ -214,6 +263,11 @@ export async function middleware(request: NextRequest) {
         .eq('is_active', true)
         .maybeSingle();
       legacyAdminAllowed = !adminError && !!platformAdmin;
+      if (!legacyAdminAllowed && accountId && !adminError && featureForApiPath === 'agents') {
+        const { data: managed, error } = await supabase.from('managed_service_contracts')
+          .select('account_id').eq('account_id', accountId).maybeSingle();
+        legacyAdminAllowed = !error && !!managed;
+      }
     }
 
     if (!legacyAdminAllowed && (featureError || hasFeature !== true)) {
@@ -236,6 +290,7 @@ export async function middleware(request: NextRequest) {
       isAuthedApi) &&
     !request.nextUrl.pathname.startsWith('/billing') &&
     !request.nextUrl.pathname.startsWith('/checkout') &&
+    pathname !== '/acesso-pausado' &&
     !request.nextUrl.pathname.startsWith('/admin') &&
     !request.nextUrl.pathname.startsWith('/api/platform') &&
     !request.nextUrl.pathname.startsWith('/api/account');
@@ -245,6 +300,7 @@ export async function middleware(request: NextRequest) {
       .from('profiles')
       .select(
         `
+        account_id,
         account:accounts!profiles_account_id_fkey (
           billing_status,
           trial_ends_at,
@@ -260,19 +316,29 @@ export async function middleware(request: NextRequest) {
       : profile?.account;
 
     if (account && !hasBillingAccess(account)) {
+      let managed: boolean;
+      try {
+        managed = await hasManagedContract(supabase, profile!.account_id);
+      } catch (error) {
+        console.error('[billing access] Falha ao verificar a empresa', error);
+        return withRefreshedCookies(NextResponse.json(
+          { error: 'Não foi possível verificar o acesso à empresa.' }, { status: 503 }
+        ));
+      }
       if (request.nextUrl.pathname.startsWith('/api/')) {
         return withRefreshedCookies(
           NextResponse.json(
             {
-              error:
-                'Sua assinatura não está ativa. Conclua o pagamento para continuar.',
+              error: managed
+                ? 'O acesso à empresa está pausado. Fale com a equipe responsável pela Operação 360.'
+                : 'Sua assinatura não está ativa. Conclua o pagamento para continuar.',
             },
             { status: 402 }
           )
         );
       }
       const url = request.nextUrl.clone();
-      url.pathname = '/billing';
+      url.pathname = managed ? '/acesso-pausado' : '/billing';
       url.search = '';
       return withRefreshedCookies(NextResponse.redirect(url));
     }

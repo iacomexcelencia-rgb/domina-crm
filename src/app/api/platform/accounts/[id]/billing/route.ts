@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { toErrorResponse } from '@/lib/auth/account';
 import { requirePlatformAdmin } from '@/lib/auth/platform-admin';
+import { hasManagedContract } from '@/lib/billing/managed-contract';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -98,6 +99,13 @@ export async function PATCH(request: Request, { params }: Params) {
     if (!current) {
       return NextResponse.json({ error: 'Account not found' }, { status: 404 });
     }
+    const managed = await hasManagedContract(admin, id);
+    if (managed && status === 'active' && period !== 'monthly') {
+      return NextResponse.json(
+        { error: 'O contrato da Operação 360 é mensal.' },
+        { status: 400 }
+      );
+    }
 
     const now = new Date();
     const explicitEnd =
@@ -115,7 +123,8 @@ export async function PATCH(request: Request, { params }: Params) {
 
     const subscriptionEndsAt =
       status === 'active'
-        ? (explicitEnd?.toISOString() ?? addPeriod(now, period))
+        ? (explicitEnd?.toISOString() ??
+          (managed ? current.subscription_ends_at : addPeriod(now, period)))
         : status === 'lifetime'
           ? null
           : (explicitEnd?.toISOString() ??

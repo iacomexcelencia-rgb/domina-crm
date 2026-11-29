@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted DOMINA Mirror backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 America/Fortaleza
+Persistent=true
+RandomizedDelaySec=0
+Unit=domina-mirror-backup.service
+
+[Install]
+WantedBy=timers.target

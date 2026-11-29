@@ -36,6 +36,7 @@ export async function findExistingContact(
   db: SupabaseClient,
   accountId: string,
   phone: string,
+  options: { throwOnError?: boolean } = {},
 ): Promise<ExistingContact | null> {
   const normalized = normalizePhone(phone);
   if (!normalized) return null;
@@ -48,6 +49,7 @@ export async function findExistingContact(
     .eq("account_id", accountId)
     .like("phone", `%${suffix}`);
 
+  if (error && options.throwOnError) throw error;
   if (error || !data) return null;
 
   return (

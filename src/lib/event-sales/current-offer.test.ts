@@ -1,0 +1,31 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+const mocks=vi.hoisted(()=>({generate:vi.fn()}));
+vi.mock('@/lib/ai/generate',()=>({generateReply:mocks.generate}));
+import {SS27,SS27_AGENT_BRIEF} from './ss27';
+import {priceOfferText,pixUnitPrice,SS27_PAYMENT_PAGE} from './pricing';
+import {assertSalesReplyGrounded} from './reply-validation';
+import {applySemanticDialoguePlan,type DialoguePlan} from './semantic-dialogue';
+import {planEventSalesTurn} from './turn';
+import {customerFacingReply} from './agent';
+import {composeEventSalesFollowup,renderContextualFollowup} from './followups';
+import {eventSalesDealFields} from './deal-fields';
+import type {AiConfig} from '@/lib/ai/types';
+const facts={...SS27,pixPrice:447,cardPrice:497,pixUrl:SS27_PAYMENT_PAGE,cardUrl:SS27_PAYMENT_PAGE,agentBrief:SS27_AGENT_BRIEF,
+  knowledgeText:'Evento: Sergipe Summit em23/01/2027.\nFoco: gestão, liderança e vendas.\nCondição atual: Pix447; cartão497 em4x124,25; grupo5+399 porpessoa. Black encerrada13/11.'};
+const state={firstReply:false,stage:'interested' as const,memory:{name:'Ana',profile:'Dentista',goal:'Gestão'}};
+const plan=(extra:Partial<DialoguePlan>={}):DialoguePlan=>({input_kind:'customer',intent:'payment_choice',reply:'Segue a página para você escolher a opção.',next_step:'payment_support',information:'none',fact_keys:[],handoff_reason:'none',memory:{},name_correction:false,company_not_applicable:false,quantity:null,payment_method:null,evidence:[],...extra});
+beforeEach(()=>{vi.clearAllMocks();vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(new Date('2026-11-14T12:00:00-03:00'));});
+afterEach(()=>vi.useRealTimers());
+describe('SS27 post-Black and unified payment page',()=>{
+ it.each([[1,447],[4,447],[5,399],[6,399]])('quotes Pix unit for %i tickets', (q,p)=>expect(pixUnitPrice(facts,q)).toBe(p));
+ it('publishes all current prices and scopes group discount to Pix',()=>{const text=priceOfferText(facts);expect(text).toContain('447,00');expect(text).toContain('497,00');expect(text).toContain('124,25');expect(text).toContain('399,00');expect(text).toContain('1.995,00');expect(text).toContain('não se aplica');expect(eventSalesDealFields({quantity:5,quantityConfirmed:true,paymentMethod:'card'},facts).value).toBe(2485);});
+ it('delivers requested link without inventing quantity or requiring payment method',()=>{const decision=applySemanticDialoguePlan(plan(),{facts,state,messages:[{role:'user',content:'Pode mandar o link de pagamento?'}]});const turn=planEventSalesTurn({facts,state,decision,inboundText:'Pode mandar o link de pagamento?'});expect(turn.outgoing.text).toContain(SS27_PAYMENT_PAGE);expect(turn.outgoing.text).not.toMatch(/Editar|99,25|299|397|CNPJ:\s*\d/);expect(turn.manualPayment).toBe(false);expect(turn.targetStage).toBe('link_sent');expect(turn.memory.quantity).toBeUndefined();expect(turn.memory.paymentMethod).toBeUndefined();});
+ it.each([['pix',5,1995],['pix',2,894],['card',2,994]] as const)('renders %s %i tickets with one payment page', (method,quantity,total)=>{const out=customerFacingReply({intent:'payment_choice',quantity,paymentMethod:method,reply:'',handoff:false,dialogueEngine:'semantic'},facts,state);expect(out.text).toContain(total.toFixed(2).replace('.',','));expect(out.text.match(/https:\/\//g)).toHaveLength(1);expect(out.text).toContain(SS27_PAYMENT_PAGE);expect(out.handoff).toBe(false);});
+ it('does not convert price-only question into a link or purchase',()=>{const decision=applySemanticDialoguePlan(plan({intent:'question',next_step:'none',reply:priceOfferText(facts),information:'specific',fact_keys:['price']}),{facts,state,messages:[{role:'user',content:'Quanto custa?'}]});expect(decision.sendPaymentPage).toBe(false);expect(decision.quantity).toBeNull();});
+ it('preserves active agreed return instead of sending checkout now',()=>{expect(()=>applySemanticDialoguePlan(plan(),{facts,state:{...state,memory:{...state.memory,commitment:{status:'scheduled',key:'test',request:'Dia15',consent:true,dueAt:'2026-11-15T13:00:00Z',purpose:'send_card_checkout'}}},messages:[{role:'user',content:'O local é Aracaju?'}]})).toThrow('adiamento ativo');});
+ it('requires an explicit current resend after unified page was delivered',()=>{expect(()=>applySemanticDialoguePlan(plan(),{facts,state,messages:[{role:'assistant',content:SS27_PAYMENT_PAGE},{role:'user',content:'Obrigada'}]})).toThrow('já foram enviados');});
+ it('keeps proof in human verification and does not send a checkout',()=>{const out=customerFacingReply({intent:'payment_proof',quantity:5,paymentMethod:'pix',reply:'',handoff:true},facts,state);expect(out.handoff).toBe(true);expect(out.text).not.toContain(SS27_PAYMENT_PAGE);expect(out.text).toContain('só será confirmada');});
+ it.each(['Hoje299noPix até hoje,13/11','A Black Summit está vigente, corra','R$ 299 no Pix','4x de R$ 99,25'])('rejects outdated generated offer: %s',reply=>expect(()=>assertSalesReplyGrounded(reply,facts)).toThrow());
+ it('revises expired followup text instead of returning it',async()=>{mocks.generate.mockResolvedValueOnce({text:JSON.stringify({send:true,reply:'Pix R$299 até hoje,13/11.',next_step:'none'})}).mockResolvedValueOnce({text:JSON.stringify({send:true,reply:'O ingresso individual está R$ 447 no Pix ou 4x de R$ 124,25 no cartão, total R$ 497.',next_step:'none'})});const result=await composeEventSalesFollowup({config:{provider:'openai',model:'gpt-6-luna'} as AiConfig,messages:[{role:'user',content:'Empreendedorismo'}],facts,memory:state.memory,stage:'interested',step:2});expect(result).toContain('447');expect(mocks.generate).toHaveBeenCalledTimes(2);expect(mocks.generate.mock.calls[0][0].systemPrompt).toContain('14/11/2026');});
+ it('uses unified page in an agreed reminder without old checkout instructions',()=>{const reply=renderContextualFollowup({facts,memory:{name:'Ana',quantity:2,quantityConfirmed:true,paymentMethod:'card',commitment:{status:'scheduled',key:'test',request:'Dia15',consent:true,dueAt:'2026-11-14T12:00:00Z',purpose:'send_card_checkout'}},stage:'interested',messages:[],reminderAt:'2026-11-14T12:00:00Z'});expect(reply).toContain(SS27_PAYMENT_PAGE);expect(reply).not.toContain('Editar');});
+});

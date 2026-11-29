@@ -22,7 +22,9 @@ import {
   Zap,
 } from 'lucide-react';
 
+import { hasManagedScheduling } from '@/lib/product-access/capabilities';
 import { useAuth } from '@/hooks/use-auth';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
 import { cn } from '@/lib/utils';
 import {
   Sheet,
@@ -91,18 +93,25 @@ function isRouteActive(pathname: string, href: string) {
 
 export function MobileNav() {
   const pathname = usePathname();
-  const { hasAdvancedFeature } = useAuth();
+  const { hasAdvancedFeature, capabilities, accountId, account } = useAuth();
+  const designPilot = OFFICIAL_DESIGN;
   const advancedItems = ADMIN_ITEMS.filter((item) =>
-    hasAdvancedFeature(item.feature)
+    hasAdvancedFeature(item.feature) || (item.href === '/broadcasts' && hasManagedScheduling(accountId, capabilities))
   );
-  const moreActive = [...MORE_ITEMS, ...advancedItems].some((item) =>
+  const moreItems = [...MORE_ITEMS, ...advancedItems].filter(
+    (item) => item.href !== '/billing' || account?.self_service_billing
+  );
+  const moreActive = moreItems.some((item) =>
     isRouteActive(pathname, item.href)
   );
 
   return (
     <nav
       aria-label="Navegação móvel"
-      className="domina-mobile-nav fixed inset-x-3 bottom-3 z-40 hidden min-h-16 items-center justify-around rounded-2xl border border-white/10 bg-[oklch(0.16_0.055_262/0.92)] px-1.5 py-1.5 text-white shadow-[0_22px_55px_-22px_oklch(0.08_0.05_262/0.85)] backdrop-blur-2xl"
+      className={cn(
+        'domina-mobile-nav fixed inset-x-3 bottom-3 z-40 min-h-16 items-center justify-around rounded-2xl border border-white/10 bg-[oklch(0.16_0.055_262/0.92)] px-1.5 py-1.5 text-white shadow-[0_22px_55px_-22px_oklch(0.08_0.05_262/0.85)] backdrop-blur-2xl',
+        designPilot ? 'flex xl:hidden' : 'hidden'
+      )}
     >
       {PRIMARY_ITEMS.map((item) => {
         const Icon = item.icon;
@@ -157,7 +166,7 @@ export function MobileNav() {
             </SheetDescription>
           </SheetHeader>
           <div className="grid grid-cols-2 gap-2 px-4 pb-4">
-            {[...MORE_ITEMS, ...advancedItems].map((item) => {
+            {moreItems.map((item) => {
               const Icon = item.icon;
               const active = isRouteActive(pathname, item.href);
               return (
@@ -174,7 +183,7 @@ export function MobileNav() {
                   <span className="bg-muted flex size-9 items-center justify-center rounded-xl">
                     <Icon className="size-4" />
                   </span>
-                  {item.label}
+                  {item.href === '/broadcasts' && hasManagedScheduling(accountId, capabilities) ? 'Mensagens agendadas' : item.label}
                 </Link>
               );
             })}

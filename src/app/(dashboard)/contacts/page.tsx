@@ -50,13 +50,14 @@ import {
   X,
 } from 'lucide-react';
 import { ContactForm } from '@/components/contacts/contact-form';
-import { ContactDetailView } from '@/components/contacts/contact-detail-view';
+import { Lead360Dialog } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { formatBirthday } from '@/lib/contacts/birthday';
+import { OFFICIAL_DESIGN } from '@/lib/ui/official-design';
 
 const PAGE_SIZE = 25;
 
@@ -71,11 +72,13 @@ interface ContactLocationOption {
 
 export default function ContactsPage() {
   const supabase = createClient();
+  const designPilot = OFFICIAL_DESIGN;
   const canEdit = useCan('send-messages');
   const canEditSettings = useCan('edit-settings');
 
   const [contacts, setContacts] = useState<ContactWithTags[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
   const [totalCount, setTotalCount] = useState(0);
@@ -133,6 +136,7 @@ export default function ContactsPage() {
   const fetchContacts = useCallback(async () => {
     const seq = ++fetchSeq.current;
     setLoading(true);
+    setLoadFailed(false);
     // The visible rows are about to change — drop any selection that
     // referred to the old page/search results so the bulk bar can't
     // act on rows the user can no longer see.
@@ -160,7 +164,7 @@ export default function ContactsPage() {
       });
       if (seq !== fetchSeq.current) return; // superseded by a newer fetch
       if (error) {
-        toast.error('Não foi possível carregar os contatos');
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
@@ -184,7 +188,7 @@ export default function ContactsPage() {
       const { data, count: exactCount, error } = await query;
       if (seq !== fetchSeq.current) return; // superseded by a newer fetch
       if (error) {
-        toast.error('Não foi possível carregar os contatos');
+        setLoadFailed(true);
         setLoading(false);
         return;
       }
@@ -263,6 +267,15 @@ export default function ContactsPage() {
     setEditContactTags(data ?? []);
     setFormOpen(true);
   }
+
+  useEffect(() => {
+    const contactId = new URLSearchParams(window.location.search).get('contact');
+    if (!contactId) return;
+    // The detail view loads the selected contact using the current account session.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDetailContactId(contactId);
+    setDetailOpen(true);
+  }, []);
 
   function openDetail(contactId: string) {
     setDetailContactId(contactId);
@@ -391,7 +404,7 @@ export default function ContactsPage() {
   return (
     <div className="nova:space-y-5 space-y-6">
       {/* Header */}
-      <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-[linear-gradient(120deg,var(--card),color-mix(in_oklch,var(--primary)_5%,var(--card)))] nova:p-5 nova:shadow-[var(--nova-shadow-sm)] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="nova:rounded-2xl nova:border nova:border-border/70 glass-panel nova:p-5 nova:shadow-[var(--nova-shadow-sm)] flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-foreground text-2xl font-bold">Contatos</h1>
           <p className="text-muted-foreground mt-1 text-sm">
@@ -400,7 +413,7 @@ export default function ContactsPage() {
               `${totalCount} contato${totalCount === 1 ? '' : 's'} no total.`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className={designPilot ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}>
           {canEditSettings && (
             <Button
               variant="outline"
@@ -435,8 +448,8 @@ export default function ContactsPage() {
 
       {/* Search + tag filter */}
       <div className="nova:rounded-2xl nova:border nova:border-border/70 nova:bg-card/65 nova:p-3 nova:shadow-sm nova:backdrop-blur-xl space-y-2">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative w-full max-w-sm">
+        <div className={designPilot ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2 sm:flex-row'}>
+          <div className={designPilot ? 'relative w-full min-w-[15rem] flex-1' : 'relative w-full max-w-sm'}>
             <Search className="text-muted-foreground absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
             <Input
               value={search}
@@ -586,7 +599,7 @@ export default function ContactsPage() {
 
       {/* Bulk action bar */}
       {selected.size > 0 && (
-        <div className="border-border bg-muted/40 flex items-center justify-between gap-4 rounded-lg border px-4 py-2">
+        <div className={`border-border bg-muted/40 flex items-center justify-between gap-4 rounded-lg border px-4 py-2 ${designPilot ? 'flex-wrap' : ''}`}>
           <p className="text-foreground text-sm">
             <span className="font-medium">{selected.size}</span>{' '}
             {selected.size === 1
@@ -616,8 +629,77 @@ export default function ContactsPage() {
         </div>
       )}
 
+      {designPilot && !loading && contacts.length > 0 && (
+        <div className="grid gap-2 md:hidden" aria-label="Contatos desta página">
+          {contacts.map((contact) => (
+            <div
+              key={contact.id}
+              className="border-border bg-card flex min-w-0 items-start gap-3 rounded-xl border px-3 py-3"
+            >
+              <div className="pt-1" onClick={(event) => event.stopPropagation()}>
+                <Checkbox
+                  checked={selected.has(contact.id)}
+                  onCheckedChange={() => toggleSelect(contact.id)}
+                  aria-label={`Selecionar ${contact.name || contact.phone || 'contato'}`}
+                />
+              </div>
+              <button
+                type="button"
+                className="focus-visible:ring-ring min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2"
+                onClick={() => openDetail(contact.id)}
+                aria-label={`Abrir Funil 360 de ${contact.name || contact.phone || 'sem nome'}`}
+              >
+                <span className="text-foreground block truncate text-sm font-semibold">
+                  {contact.name || 'Sem nome'}
+                </span>
+                <span className="text-muted-foreground mt-0.5 block truncate text-xs">
+                  {contact.phone || contact.email || 'Sem telefone'}
+                </span>
+                {(contact.company || contact.city || contact.state_code) && (
+                  <span className="text-muted-foreground mt-1 block truncate text-xs">
+                    {[contact.company, contact.city, contact.state_code].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+                {contact.tags && contact.tags.length > 0 && (
+                  <span className="mt-2 flex flex-wrap gap-1">
+                    {contact.tags.slice(0, 2).map((tag) => (
+                      <span
+                        key={tag.id}
+                        className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        style={{ backgroundColor: `${tag.color}20`, color: tag.color }}
+                      >
+                        {tag.name}
+                      </span>
+                    ))}
+                    {contact.tags.length > 2 && (
+                      <span className="text-muted-foreground text-xs">+{contact.tags.length - 2}</span>
+                    )}
+                  </span>
+                )}
+              </button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={<Button variant="ghost" size="icon-sm" aria-label={`Ações de ${contact.name || contact.phone || 'contato'}`} />}
+                >
+                  <MoreHorizontal className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => openEditForm(contact)}>
+                    <Pencil className="size-4" /> Editar
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={() => confirmDelete(contact)}>
+                    <Trash2 className="size-4" /> Excluir
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Table */}
-      <div className="border-border nova:rounded-2xl nova:border-border/70 nova:bg-card/72 nova:shadow-[var(--nova-shadow-sm)] overflow-hidden rounded-lg border">
+      <div className={`border-border nova:rounded-2xl nova:border-border/70 nova:bg-card/72 nova:shadow-[var(--nova-shadow-sm)] overflow-hidden rounded-lg border ${designPilot && !loading && contacts.length > 0 ? 'hidden md:block' : ''}`}>
         <Table>
           <TableHeader>
             <TableRow className="border-border hover:bg-transparent">
@@ -668,6 +750,15 @@ export default function ContactsPage() {
                   </div>
                 </TableCell>
               </TableRow>
+            ) : loadFailed ? (
+              <TableRow>
+                <TableCell colSpan={11} className="py-12 text-center">
+                  <p role="alert">Não foi possível carregar os contatos.</p>
+                  <Button variant="outline" size="sm" className="mt-2" onClick={() => void fetchContacts()}>
+                    Tentar novamente
+                  </Button>
+                </TableCell>
+              </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
                 <TableCell colSpan={11} className="py-12 text-center">
@@ -709,11 +800,11 @@ export default function ContactsPage() {
                     />
                   </TableCell>
                   <TableCell className="text-foreground font-medium">
-                    {contact.name || (
-                      <span className="text-muted-foreground italic">
-                        Sem nome
-                      </span>
-                    )}
+                    <button type="button" className="rounded text-left hover:underline focus-visible:ring-2"
+                      aria-label={`Abrir Funil 360 de ${contact.name || contact.phone || 'contato'}`}
+                      onClick={(event) => { event.stopPropagation(); openDetail(contact.id); }}>
+                      {contact.name || 'Sem nome'}
+                    </button>
                   </TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">
                     {contact.phone || (
@@ -826,7 +917,7 @@ export default function ContactsPage() {
 
       {/* Pagination */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className={`flex items-center justify-between ${designPilot ? 'flex-wrap gap-2' : ''}`}>
           <p className="text-muted-foreground text-xs">
             Mostrando {page * PAGE_SIZE + 1}-
             {Math.min((page + 1) * PAGE_SIZE, totalCount)} de {totalCount}
@@ -875,7 +966,7 @@ export default function ContactsPage() {
       />
 
       {/* Contact Detail Sheet */}
-      <ContactDetailView
+      <Lead360Dialog
         open={detailOpen}
         onOpenChange={setDetailOpen}
         contactId={detailContactId}

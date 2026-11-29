@@ -9,6 +9,8 @@ import makeWASocket, {
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
+  proto,
+  generateMessageIDV2,
   useMultiFileAuthState,
   type Contact,
   type ConnectionState,
@@ -39,6 +41,16 @@ import {
   sanitizeGroupFilename,
 } from '../../src/lib/whatsapp/group-safety.ts';
 import { buildBaileysOutboundContent } from '../../src/lib/whatsapp/mirror-outbound-content.ts';
+import { MirrorDeliveryOutbox } from '../../src/lib/whatsapp/mirror-delivery-outbox.ts';
+import { encodeMirrorRawMessage, decodeMirrorRawMessage } from '../../src/lib/whatsapp/mirror-raw-message.ts';
+import { guardFabiDelivery, beginFabiDelivery, fabiDeliveryFailure, reconcileFabiHumanActivity, FABI_DELIVERY_ACCOUNT, type FabiHumanActivity } from '../../src/lib/whatsapp/mirror-fabi-guard.ts';
+
+// Build-time smoke only: imports must load with production's real ESM loader.
+// Exit before loading credentials, creating clients, or touching sessions.
+if (process.env.MIRROR_BOOT_CHECK === '1') {
+  console.log('DOMINA Mirror production imports loaded');
+  process.exit(0);
+}
 
 type MirrorConfig = {
   id: string;
@@ -54,9 +66,11 @@ type MirrorConfig = {
 
 type MirrorOutboundJob = {
   id: string;
+  created_at: string;
   account_id: string;
   whatsapp_config_id: string | null;
   conversation_id: string;
+  contact_id: string;
   message_id: string;
   recipient_phone: string;
   content_type: 'text' | 'image' | 'document' | 'audio';
@@ -65,6 +79,11 @@ type MirrorOutboundJob = {
   media_mime_type: string | null;
   media_filename: string | null;
   attempts: number | string;
+  event_sales_recipient_id: string | null;
+  event_sales_operation_id: string | null;
+  event_sales_expires_at: string | null;
+  event_sales_followup_id: string | null;
+  event_sales_source_inbound_at: string | null;
 };
 
 type MirrorGroupOutboundJob = {
@@ -112,6 +131,8 @@ type MirrorSession = {
   contactNames: Map<string, string>;
   providerAccountName: string | null;
   crmOutboundMessageIds: Set<string>;
+  humanPeerActivity: Map<string, FabiHumanActivity>;
+  classifyingHumanMessages: Set<string>;
   groupMetadata: Map<string, GroupMetadata>;
 };
 
@@ -160,9 +181,54 @@ const supabase = createClient(supabaseUrl, serviceRoleKey);
 const sessions = new Map<string, MirrorSession>();
 const reconnectStates = new Map<string, ReconnectState>();
 const logger = P({ level: process.env.MIRROR_LOG_LEVEL || 'info' });
+const inboundOutbox = new MirrorDeliveryOutbox(path.join(sessionRoot, '_delivery-outbox'), workerSecret,
+  () => Date.now(), (event, receiptId) => logger.warn({ event,receiptId },'Mirror inbound delivery retained'));
+const rawInboundOutbox = new MirrorDeliveryOutbox(path.join(sessionRoot, '_raw-inbound-outbox'), workerSecret,
+  () => Date.now(), (event, receiptId) => logger.warn({ event,receiptId },'Mirror raw event retained'));
+const inboundWrites = new Set<Promise<void>>();
+let inboundPump: Promise<void> | null = null;
 let shuttingDown = false;
 let latestVersionPromise: ReturnType<typeof fetchLatestBaileysVersion> | null =
   null;
+const eventSalesAccountId = '871ea986-9d9b-4d7b-a0f8-da44687a1de3';
+let lastEventSalesHeartbeatAt = 0;
+let lastEventSalesOutreachAt = 0;
+let lastEventSalesFollowUpAt = 0;
+let lastEventSalesNoResponseAt = 0;
+
+async function processEventSalesJobs() {
+  if (process.env.EVENT_SALES_WORKER_ENABLED !== 'true') return;
+
+  const now = Date.now();
+  const outreachReady = process.env.EVENT_SALES_OUTREACH_WORKER_ENABLED === 'true';
+  const followupReady = process.env.EVENT_SALES_FOLLOWUP_WORKER_ENABLED === 'true';
+  if (now - lastEventSalesHeartbeatAt >= 30_000) {
+    lastEventSalesHeartbeatAt = now;
+    const { error } = await supabase.from('event_sales_worker_heartbeats').upsert({
+      account_id: eventSalesAccountId,
+      last_seen_at: new Date(now).toISOString(),
+      outreach_ready: outreachReady,
+      followup_ready: followupReady,
+    });
+    if (error) logger.error({ error }, 'Event sales heartbeat failed');
+  }
+
+  if (outreachReady && now - lastEventSalesOutreachAt >= 60_000) {
+    lastEventSalesOutreachAt = now;
+    const { drainEventSalesOutreach } = await import('../domina-jobs/event-sales.mts');
+    await drainEventSalesOutreach(supabase);
+  }
+  if (followupReady && now - lastEventSalesFollowUpAt >= 60_000) {
+    lastEventSalesFollowUpAt = now;
+    const { drainEventSalesFollowUps } = await import('../domina-jobs/event-sales.mts');
+    await drainEventSalesFollowUps(supabase);
+  }
+  if (outreachReady && now - lastEventSalesNoResponseAt >= 60 * 60_000) {
+    lastEventSalesNoResponseAt = now;
+    const { error } = await supabase.rpc('mark_event_sales_no_response');
+    if (error) logger.error({ error }, 'Event sales no-response scan failed');
+  }
+}
 
 function generationOf(config: MirrorConfig) {
   return Number(config.provider_session_generation || 0);
@@ -214,18 +280,22 @@ async function fetchMirrorConfigs(): Promise<MirrorConfig[]> {
 
 async function fetchQueuedOutboundJobs(): Promise<MirrorOutboundJob[]> {
   const staleBefore = new Date(Date.now() - 2 * 60_000).toISOString();
+  const {error:recoverError}=await supabase.rpc('recover_fabi_deliveries');
+  if(recoverError)logger.error({code:recoverError.code},'Fabi delivery recovery unavailable');
   await supabase
     .from('mirror_outbound_jobs')
     .update({ status: 'queued', claimed_at: null })
     .eq('status', 'processing')
+    .or(`account_id.neq.${FABI_DELIVERY_ACCOUNT},event_sales_operation_id.is.null`)
     .lt('claimed_at', staleBefore);
 
   const { data, error } = await supabase
     .from('mirror_outbound_jobs')
     .select(
-      'id, account_id, whatsapp_config_id, conversation_id, message_id, recipient_phone, content_text, attempts, content_type, media_url, media_mime_type, media_filename'
+      'id, created_at, account_id, whatsapp_config_id, conversation_id, contact_id, message_id, recipient_phone, content_text, attempts, content_type, media_url, media_mime_type, media_filename, event_sales_recipient_id, event_sales_operation_id, event_sales_expires_at, event_sales_followup_id, event_sales_source_inbound_at'
     )
     .eq('status', 'queued')
+    .or(`event_sales_retry_at.is.null,event_sales_retry_at.lte.${new Date().toISOString()}`)
     .order('created_at', { ascending: true })
     .limit(25);
 
@@ -236,7 +306,33 @@ async function fetchQueuedOutboundJobs(): Promise<MirrorOutboundJob[]> {
   return (data || []) as MirrorOutboundJob[];
 }
 
+const deliveryWaitReports = new Map<string, number>();
+function reportDeliveryWait(job: MirrorOutboundJob, reason: string) {
+  if (job.account_id !== FABI_DELIVERY_ACCOUNT || !job.event_sales_operation_id) return;
+  const now = Date.now();
+  for (const [id, at] of deliveryWaitReports) {
+    if (now - at > 30 * 60_000) deliveryWaitReports.delete(id);
+  }
+  if (now - (deliveryWaitReports.get(job.id) ?? 0) < 60_000) return;
+  deliveryWaitReports.set(job.id, now);
+  logger.warn({ jobId: job.id, reason, queueAgeMs: Math.max(0, now - Date.parse(job.created_at)) },
+    'Fabi outbound waiting before WhatsApp send');
+}
+
 async function processOutboundJobs() {
+  // A send can succeed while the subsequent CRM update fails. Reconcile sent
+  // jobs independently, without ever replaying the WhatsApp message.
+  const { data: unfinalized } = await supabase.from('mirror_outbound_jobs')
+    .select('id').eq('status', 'sent')
+    .not('event_sales_operation_id', 'is', null)
+    .is('event_sales_finalized_at', null)
+    .limit(25);
+  for (const pending of unfinalized || []) {
+    const { error } = await supabase.rpc('finalize_event_sales_reply', {
+      p_job_id: pending.id,
+    });
+    if (error) logger.error({ error, jobId: pending.id }, 'Event reply reconciliation failed');
+  }
   const jobs = await fetchQueuedOutboundJobs();
   for (const job of jobs) {
     const session = job.whatsapp_config_id
@@ -245,7 +341,101 @@ async function processOutboundJobs() {
           (candidate) =>
             candidate.accountId === job.account_id && candidate.connected
         );
-    if (!session || !isCurrentSession(session) || !session.connected) continue;
+    if (!session || !isCurrentSession(session) || !session.connected) {
+      reportDeliveryWait(job, 'channel_not_ready');
+      continue;
+    }
+
+    const deliveryGate = await guardFabiDelivery(supabase, job);
+    if (deliveryGate === 'wait') { reportDeliveryWait(job, 'authorization_wait'); continue; }
+    if (deliveryGate === 'cancel') { await cancelFabiDelivery(job); continue; }
+
+    if (job.event_sales_operation_id && job.account_id !== FABI_DELIVERY_ACCOUNT) {
+      const [{ data: operation }, { data: optOut }] = await Promise.all([
+        supabase.from('event_sales_operations').select('status, ai_enabled')
+          .eq('id', job.event_sales_operation_id).eq('account_id', job.account_id).maybeSingle(),
+        supabase.from('event_sales_opt_outs').select('contact_id')
+          .eq('account_id', job.account_id).eq('contact_id', job.contact_id).maybeSingle(),
+      ]);
+      if (
+        !operation || operation.status !== 'running' || !operation.ai_enabled || optOut ||
+        !job.event_sales_expires_at || Date.parse(job.event_sales_expires_at) <= Date.now()
+      ) {
+        await supabase.from('mirror_outbound_jobs').update({
+          status: 'failed', last_error: 'Event reply expired or cancelled',
+          completed_at: new Date().toISOString(),
+        }).eq('id', job.id).eq('status', 'queued');
+        await supabase.from('messages').update({ status: 'failed' }).eq('id', job.message_id);
+        if (job.event_sales_followup_id) {
+          await supabase.from('event_sales_followups').update({ status: 'skipped' })
+            .eq('id', job.event_sales_followup_id).eq('status', 'queued');
+        }
+        continue;
+      }
+    }
+
+    if (job.event_sales_followup_id && job.account_id !== FABI_DELIVERY_ACCOUNT) {
+      const { data: followup } = await supabase.from('event_sales_followups')
+        .select('status, source_inbound_at')
+        .eq('id', job.event_sales_followup_id).eq('account_id', job.account_id)
+        .maybeSingle();
+      const { count: newerInbound } = followup ? await supabase.from('messages')
+        .select('id', { count: 'exact', head: true })
+        .eq('conversation_id', job.conversation_id)
+        .eq('sender_type', 'customer')
+        .gt('created_at', followup.source_inbound_at)
+        : { count: 0 };
+      if (!followup || followup.status !== 'queued' || newerInbound) {
+        await supabase.from('mirror_outbound_jobs').update({
+          status: 'failed', last_error: 'Follow-up cancelled after customer reply',
+          completed_at: new Date().toISOString(),
+        }).eq('id', job.id).eq('status', 'queued');
+        await supabase.from('messages').update({ status: 'failed' }).eq('id', job.message_id);
+        continue;
+      }
+    }
+
+    if (job.event_sales_operation_id && job.event_sales_source_inbound_at && job.account_id !== FABI_DELIVERY_ACCOUNT) {
+      const { count: newerInbound, error: inboundCheckError } = await supabase
+        .from('messages').select('id', { count: 'exact', head: true })
+        .eq('conversation_id', job.conversation_id)
+        .eq('sender_type', 'customer')
+        .gt('created_at', job.event_sales_source_inbound_at);
+      if (inboundCheckError) {
+        logger.error({ inboundCheckError, jobId: job.id }, 'Event reply freshness check failed');
+        continue;
+      }
+      if (newerInbound) {
+        await supabase.from('mirror_outbound_jobs').update({
+          status: 'failed', last_error: 'New customer message superseded this reply',
+          completed_at: new Date().toISOString(),
+        }).eq('id', job.id).eq('status', 'queued');
+        await supabase.from('messages').update({ status: 'failed' }).eq('id', job.message_id);
+        continue;
+      }
+    }
+
+    if (job.event_sales_recipient_id) {
+      const { data: authorization, error: authorizationError } = await supabase.rpc(
+        'authorize_event_sales_send',
+        { p_recipient_id: job.event_sales_recipient_id }
+      );
+      if (authorizationError) {
+        logger.error({ authorizationError, jobId: job.id }, 'Event outreach authorization failed');
+        continue;
+      }
+      if (authorization === 'wait') continue;
+      if (authorization !== 'allowed') {
+        await supabase.from('mirror_outbound_jobs').update({
+          status: 'failed',
+          last_error: 'Event outreach cancelled before send',
+          completed_at: new Date().toISOString(),
+        }).eq('id', job.id).eq('status', 'queued');
+        await supabase.from('messages').update({ status: 'failed' })
+          .eq('id', job.message_id);
+        continue;
+      }
+    }
 
     const attempt = Number(job.attempts || 0) + 1;
     const { data: claimed, error: claimError } = await supabase
@@ -270,15 +460,57 @@ async function processOutboundJobs() {
     }
     if (!claimed) continue;
 
+    const isFabiReply=job.account_id===FABI_DELIVERY_ACCOUNT && Boolean(job.event_sales_operation_id);
+    let socketStarted=false;
+    let acknowledgedId: string | undefined;
     try {
       const recipientJid = await resolveMirrorRecipientJid(
         job.recipient_phone,
         session.socket.onWhatsApp
       );
 
+      const finalGate = await guardFabiDelivery(supabase, job);
+      if (finalGate === 'cancel') { await cancelFabiDelivery(job); continue; }
+      const localHumanPause = await reconcileFabiHumanActivity(
+        supabase, job, session.humanPeerActivity, [recipientJid, job.recipient_phone],
+      ) || (isFabiReply && session.classifyingHumanMessages.size > 0);
+      if (finalGate === 'wait' || localHumanPause) {
+        reportDeliveryWait(job, localHumanPause ? 'local_human_activity_pending' : 'authorization_wait');
+        await supabase.from('mirror_outbound_jobs').update({status:'queued',claimed_at:null,attempts:job.attempts})
+          .eq('id',job.id).eq('status','processing');
+        continue;
+      }
+      // Reserve BEFORE send: immediate echoes must not look like human replies.
+      const reservedId = job.account_id === FABI_DELIVERY_ACCOUNT ? generateMessageIDV2(session.socket.user?.id) : undefined;
+      if (reservedId) {
+        const { error: reserveError } = await supabase.from('messages').update({message_id:reservedId})
+          .eq('id',job.message_id).eq('conversation_id',job.conversation_id);
+        if (reserveError) throw reserveError;
+        session.crmOutboundMessageIds.add(reservedId);
+      }
+
+      const startGate=await beginFabiDelivery(supabase,job);
+      if(startGate==='cancel'){await cancelFabiDelivery(job);continue;}
+      if(startGate==='wait'){
+        reportDeliveryWait(job, 'begin_delivery_wait');
+        await supabase.from('mirror_outbound_jobs').update({status:'queued',claimed_at:null,attempts:job.attempts})
+          .eq('id',job.id).eq('status','processing');
+        continue;
+      }
+      // A local phone event can arrive during the last database round trip.
+      if(isFabiReply && (session.classifyingHumanMessages.size>0 ||
+        [recipientJid,job.recipient_phone].some(peer=>(session.humanPeerActivity.get(peer)?.at??0)>Date.now()-30*60_000))){
+        reportDeliveryWait(job, 'human_activity_during_delivery_check');
+        await supabase.from('mirror_outbound_jobs').update({status:'queued',claimed_at:null,attempts:job.attempts,event_sales_socket_started_at:null})
+          .eq('id',job.id).eq('status','processing');
+        continue;
+      }
+
+      socketStarted=true;
       const sent = await session.socket.sendMessage(
         recipientJid,
-        buildBaileysOutboundContent(job)
+        buildBaileysOutboundContent(job),
+        reservedId ? { messageId: reservedId } : undefined
       );
       const providerMessageId = sent?.key?.id;
       if (!providerMessageId) {
@@ -286,6 +518,19 @@ async function processOutboundJobs() {
       }
 
       session.crmOutboundMessageIds.add(providerMessageId);
+      acknowledgedId=providerMessageId;
+      if (isFabiReply) {
+        deliveryWaitReports.delete(job.id);
+        logger.info({ jobId: job.id, queueAgeMs: Math.max(0, Date.now() - Date.parse(job.created_at)) },
+          'Fabi outbound acknowledged by WhatsApp');
+      }
+
+      // Fabi's ACK trigger atomically updates the message and followup receipt.
+      if(isFabiReply){
+        const {error}=await supabase.from('mirror_outbound_jobs').update({status:'sent',
+          provider_message_id:providerMessageId,completed_at:new Date().toISOString(),last_error:null}).eq('id',job.id);
+        if(error)throw error;
+      }
 
       const { error: messageError } = await supabase
         .from('messages')
@@ -309,10 +554,61 @@ async function processOutboundJobs() {
         })
         .eq('id', job.id);
       if (completeError) throw completeError;
+      if (job.event_sales_recipient_id) {
+        await supabase.from('event_sales_recipients').update({
+          status: 'sent', sent_at: new Date().toISOString(),
+        })
+          .eq('id', job.event_sales_recipient_id).eq('status', 'queued');
+        // The self-test is exactly one message; keep AI enabled for its reply.
+        const { data: recipient } = await supabase.from('event_sales_recipients')
+          .select('operation_id').eq('id', job.event_sales_recipient_id).maybeSingle();
+        if (recipient?.operation_id) {
+          const { data: campaign } = await supabase.from('event_sales_operations')
+            .select('campaign_mode, manual_contact_ids')
+            .eq('id', recipient.operation_id).maybeSingle();
+          await supabase.from('event_sales_operations')
+            .update({ outreach_enabled: false })
+            .eq('id', recipient.operation_id).eq('campaign_mode', 'test');
+          if (campaign?.campaign_mode === 'manual' && campaign.manual_contact_ids?.length) {
+            const { count: remaining } = await supabase.from('event_sales_recipients')
+              .select('id', { count: 'exact', head: true })
+              .eq('operation_id', recipient.operation_id)
+              .in('contact_id', campaign.manual_contact_ids)
+              .in('status', ['pending', 'sending', 'queued']);
+            if (remaining === 0) {
+              await supabase.from('event_sales_operations')
+                .update({ outreach_enabled: false })
+                .eq('id', recipient.operation_id).eq('campaign_mode', 'manual');
+            }
+          }
+        }
+      }
+      if (job.event_sales_followup_id) {
+        await supabase.from('event_sales_followups').update({
+          status: 'sent', sent_at: new Date().toISOString(),
+        }).eq('id', job.event_sales_followup_id).eq('status', 'queued');
+      }
+      if (job.event_sales_operation_id) {
+        const { error: finalizeError } = await supabase.rpc(
+          'finalize_event_sales_reply', { p_job_id: job.id }
+        );
+        if (finalizeError) {
+          logger.error({ finalizeError, jobId: job.id }, 'Event reply sent but CRM finalization failed');
+        }
+      }
     } catch (error) {
+      if(isFabiReply && acknowledgedId){
+        // Persist an already acknowledged delivery; never put it back into the send queue.
+        const {error:receiptError}=await supabase.from('mirror_outbound_jobs').update({status:'sent',
+          provider_message_id:acknowledgedId,completed_at:new Date().toISOString(),last_error:null}).eq('id',job.id);
+        logger.error({jobId:job.id,receiptPending:Boolean(receiptError)},'Fabi ACK received; persistence reconciliation required');
+        continue;
+      }
       const errorMessage =
         error instanceof Error ? error.message : 'Falha desconhecida no envio.';
-      const permanentlyFailed =
+      const fabiFailure=fabiDeliveryFailure(attempt,socketStarted,error instanceof MirrorRecipientError);
+      const permanentlyFailed = isFabiReply ? fabiFailure.terminal :
+        Boolean(job.event_sales_operation_id || job.event_sales_recipient_id) ||
         error instanceof MirrorRecipientError || attempt >= 3;
 
       await supabase
@@ -321,15 +617,26 @@ async function processOutboundJobs() {
           status: permanentlyFailed ? 'failed' : 'queued',
           claimed_at: null,
           completed_at: permanentlyFailed ? new Date().toISOString() : null,
-          last_error: errorMessage.slice(0, 500),
+          last_error: isFabiReply ? fabiFailure.reason : errorMessage.slice(0, 500),
+          ...(isFabiReply ? {event_sales_retry_at:permanentlyFailed?null:new Date(Date.now()+fabiFailure.retryDelayMs).toISOString()} : {}),
         })
-        .eq('id', job.id);
+        .eq('id', job.id).eq('status','processing');
 
       if (permanentlyFailed) {
         await supabase
           .from('messages')
           .update({ status: 'failed' })
           .eq('id', job.message_id);
+        if (job.event_sales_recipient_id) {
+          await supabase.from('event_sales_recipients').update({
+            status: 'failed', error_message: errorMessage.slice(0, 500),
+          }).eq('id', job.event_sales_recipient_id).eq('status', 'queued');
+        }
+        if (job.event_sales_followup_id) {
+          await supabase.from('event_sales_followups').update({
+            status: 'failed', error_message: errorMessage.slice(0, 500),
+          }).eq('id', job.event_sales_followup_id).eq('status', 'queued');
+        }
       }
 
       logger.error(
@@ -338,6 +645,17 @@ async function processOutboundJobs() {
       );
     }
   }
+}
+
+async function cancelFabiDelivery(job: MirrorOutboundJob) {
+  const { error } = await supabase.from('mirror_outbound_jobs').update({
+    status:'failed',last_error:'fabi_delivery_cancelled',completed_at:new Date().toISOString(),
+  }).eq('id',job.id).in('status',['queued','processing']);
+  if (error) throw error;
+  await supabase.from('messages').update({status:'failed'}).eq('id',job.message_id).eq('conversation_id',job.conversation_id);
+  if (job.event_sales_followup_id) await supabase.from('event_sales_followups')
+    .update({status:'cancelled',error_message:'delivery_rule_changed'})
+    .eq('id',job.event_sales_followup_id).eq('status','queued');
 }
 
 async function fetchQueuedGroupOutboundJobs(): Promise<
@@ -866,6 +1184,8 @@ async function startSession(config: MirrorConfig) {
       state.creds.me?.notify?.trim() ||
       null,
     crmOutboundMessageIds: new Set<string>(),
+    humanPeerActivity: new Map<string, FabiHumanActivity>(),
+    classifyingHumanMessages: new Set<string>(),
     groupMetadata: new Map<string, GroupMetadata>(),
   };
   sessions.set(config.id, session);
@@ -922,12 +1242,14 @@ async function startSession(config: MirrorConfig) {
 
   socket.ev.on('messages.upsert', ({ messages }) => {
     if (!isCurrentSession(session)) return;
-    void handleMessages(config, session, messages).catch((error) => {
+    const write = handleMessages(config, session, messages).catch((error) => {
       logger.error(
         { error, accountId: session.accountId, generation },
         'failed to process mirrored messages'
       );
     });
+    inboundWrites.add(write);
+    void write.finally(() => inboundWrites.delete(write));
   });
 
   socket.ev.on('messaging-history.set', ({ contacts }) => {
@@ -1032,7 +1354,9 @@ async function deliverContactNameUpdates(
   }
 
   if (updates.length === 0) return;
-  await deliverPayload({ contacts: updates });
+  for (let index=0; index<updates.length; index+=50) {
+    await deliverPayload({ contacts: updates.slice(index,index+50) });
+  }
 }
 
 function normalizedGroup(config: MirrorConfig, group: GroupMetadata) {
@@ -1287,27 +1611,36 @@ async function handleMessages(
   session: MirrorSession,
   messages: WAMessage[]
 ) {
-  const generationIsCurrent = await updateConfig(
-    config.id,
-    session.generation,
-    { provider_worker_heartbeat_at: new Date().toISOString() },
-    { touchUpdatedAt: false }
-  );
-  if (!generationIsCurrent) {
-    await stopRuntimeSession(session, 'restart', false);
-    return;
-  }
-
   for (const message of messages) {
-    if (!isCurrentSession(session)) return;
-    const normalized = await normalizeBaileysMessage(config, session, message);
-    if (!normalized || !isCurrentSession(session)) continue;
-    if (isWhatsAppGroupJid(message.key.remoteJid)) {
-      await deliverPayload({ groupMessage: normalized });
-    } else {
-      await deliverMessage(normalized);
+    if (!message.message || !message.key.remoteJid || message.key.remoteJid === 'status@broadcast') continue;
+    // Capture before any database lookup, including human/echo classification.
+    await rawInboundOutbox.enqueue({ config, generation:session.generation, ...encodeMirrorRawMessage(message,proto.WebMessageInfo) });
+    if (config.account_id === FABI_DELIVERY_ACCOUNT && message.key.fromMe && !isWhatsAppGroupJid(message.key.remoteJid)) {
+      const id=message.key.id || '';
+      session.classifyingHumanMessages.add(id);
+      try {
+        let echo=session.crmOutboundMessageIds.has(id);
+        if (!echo && id) {
+          const {data,error}=await supabase.from('messages').select('id,conversations!inner(account_id,whatsapp_config_id)')
+            .eq('message_id',id).eq('conversations.account_id',config.account_id)
+            .eq('conversations.whatsapp_config_id',config.id).limit(1);
+          if(error)throw error;
+          echo=Boolean(data?.length);
+        }
+        if (!echo) {
+          const stamp=Number(message.messageTimestamp || Date.now());
+          const at=Math.min(Date.now(),stamp<1e12?stamp*1000:stamp);
+          const activity = { at };
+          session.humanPeerActivity.set(message.key.remoteJid,activity);
+          const phone=await resolveBaileysPeerPhone(message.key,lid=>session.socket.signalRepository.lidMapping.getPNForLID(lid));
+          if(phone)session.humanPeerActivity.set(phone,activity);
+        }
+      } catch {
+        session.humanPeerActivity.set(message.key.remoteJid,{ at: Date.now() });
+      } finally { session.classifyingHumanMessages.delete(id); }
     }
   }
+  startInboundPump();
 }
 
 async function normalizeBaileysMessage(
@@ -1328,15 +1661,7 @@ async function normalizeBaileysMessage(
     session.socket.signalRepository.lidMapping.getPNForLID(lid)
   );
   if (!peerPhone) {
-    logger.warn(
-      {
-        remoteJid,
-        remoteJidAlt: message.key.remoteJidAlt,
-        messageId: message.key.id,
-      },
-      'skipping message because its WhatsApp LID has no phone mapping'
-    );
-    return null;
+    throw new Error('Peer phone mapping unavailable; raw event retained');
   }
 
   const messageObject = unwrapMessage(message.message);
@@ -1435,14 +1760,15 @@ async function normalizeBaileysGroupMessage(
     await deliverGroups(config, [group]);
   }
 
-  const { data: enabledGroup } = await supabase
+  const { data: enabledGroup, error: groupReadError } = await supabase
     .from('whatsapp_groups')
     .select('is_enabled')
     .eq('account_id', config.account_id)
     .eq('whatsapp_config_id', config.id)
     .eq('group_jid', groupJid)
     .maybeSingle();
-  if (!enabledGroup?.is_enabled) return null;
+  if (groupReadError || !enabledGroup) throw new Error('Group state unavailable; raw event retained');
+  if (!enabledGroup.is_enabled) return null;
 
   const senderPhone = await resolveBaileysPeerPhone(message.key, (lid) =>
     session.socket.signalRepository.lidMapping.getPNForLID(lid)
@@ -1545,11 +1871,8 @@ async function persistMirrorMedia(
       sizeBytes: buffer.byteLength,
     };
   } catch (error) {
-    logger.error(
-      { error, accountId: config.account_id, messageId: message.key.id, type },
-      'failed to persist Mirror media; keeping the message without the file'
-    );
-    return null;
+    logger.error({ accountId:config.account_id,type },'Mirror media unavailable; raw event retained for retry');
+    throw error;
   }
 }
 
@@ -1649,29 +1972,47 @@ function inferContentType(message: Record<string, unknown>) {
   return 'text';
 }
 
-async function deliverMessage(message: unknown) {
-  await deliverPayload({ message });
+async function deliverPayload(payload: unknown) {
+  // Persist before HTTP. A restart or timeout no longer discards the normalized event.
+  await inboundOutbox.enqueue(payload as Record<string, unknown>);
+  startInboundPump();
 }
 
-async function deliverPayload(payload: unknown) {
-  const response = await fetch(
-    `${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/events`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-mirror-worker-secret': workerSecret!,
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+function startInboundPump() {
+  if (inboundPump || shuttingDown) return;
+  inboundPump = pumpInbound().catch(() => {
+    logger.error('Mirror inbound pump unavailable; durable events retained');
+  }).finally(() => { inboundPump=null; });
+}
 
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    logger.error(
-      { status: response.status, text },
-      'failed to deliver message'
-    );
+async function pumpInbound() {
+  const headers = { 'Content-Type':'application/json','x-mirror-worker-secret':workerSecret! };
+  await rawInboundOutbox.drain(async payload => {
+    const config=payload.config as MirrorConfig;
+    const session=sessions.get(config.id);
+    if (!session || !isCurrentSession(session) || session.generation !== payload.generation) {
+      throw new Error('Original session unavailable; raw event retained');
+    }
+    const message=decodeMirrorRawMessage(payload,proto.WebMessageInfo);
+    const normalized=await normalizeBaileysMessage(config,session,message);
+    if (normalized) {
+      await inboundOutbox.enqueue(isWhatsAppGroupJid(message.key.remoteJid)
+        ? {groupMessage:normalized} : {message:normalized});
+    }
+    return Response.json({success:true,durableAccepted:true,receipts:['local-normalized-receipt']},{status:202});
+  });
+  await inboundOutbox.drain(payload => fetch(`${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/events`, {
+    method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(15_000),
+  }));
+  // Independent of incoming traffic: recover server receipts after crashes/backoff.
+  const { count, error } = await supabase.from('mirror_inbound_events')
+    .select('id',{ head:true,count:'exact' }).in('status',['pending','processing']);
+  if (error) throw error;
+  if (count) {
+    const response = await fetch(`${appUrl.replace(/\/+$/, '')}/api/whatsapp/mirror/inbox`, {
+      method:'POST',headers,body:'{}',signal:AbortSignal.timeout(55_000),
+    });
+    if (!response.ok) throw new Error('Mirror inbox consumer unavailable');
   }
 }
 
@@ -1786,13 +2127,15 @@ async function reconcileConfig(config: MirrorConfig) {
 }
 
 async function main() {
-  logger.info({ sessionRoot, appUrl, pollMs }, 'DOMINA Mirror worker started');
+  logger.info({ sessionRoot, appUrl, pollMs, inboundDelivery:'durable-v1',fabiDelivery:'human-resume-v2' }, 'DOMINA Mirror worker started');
   while (!shuttingDown) {
+    startInboundPump();
     try {
       await reconcileSessions();
       await processOutboundJobs();
       await processGroupOutboundJobs();
       await processReadReceiptJobs();
+      await processEventSalesJobs();
     } catch (error) {
       logger.error({ error }, 'session reconciliation failed');
     }
@@ -1811,6 +2154,7 @@ async function shutdown(signal: string) {
       stopRuntimeSession(session, 'restart', false)
     )
   );
+  await Promise.allSettled([...inboundWrites]);
   logger.info('DOMINA Mirror worker stopped with credentials preserved');
   process.exit(0);
 }
